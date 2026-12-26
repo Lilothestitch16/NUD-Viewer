@@ -1,0 +1,29 @@
+{
+  "name": "nud-viewer",
+  "productName": "NUD Viewer",
+  "version": "1.18.2",
+  "description": "Viewer and converter for Super Smash Bros. for Wii U stage models",
+  "author": "NUD Viewer",
+  "private": true,
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node tools/test-export.js",
+    "build": "electron-builder --win --x64 --publish never"
+  },
+  "devDependencies": {
+    "electron": "35.7.5",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "publish": null,
+    "appId": "local.nudviewer.app",
+    "productName": "NUD Viewer",
+    "files": ["main.js", "preload.js", "src/**/*"],
+    "electronLanguages": ["en-US"],
+    "directories": { "output": "dist", "buildResources": "build" },
+    "artifactName": "NUD-Viewer-folder.${ext}",
+    "win": { "target": ["portable", "zip"], "icon": "build/icon.ico", "signAndEditExecutable": true },
+    "portable": { "artifactName": "NUD-Viewer.exe", "splashImage": "build/splash.bmp" }
+  }
+}

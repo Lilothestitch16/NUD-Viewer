@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>NUD Viewer</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'">
+<style>
+@font-face{font-family:Archivo;src:url(fonts/archivo.woff2) format('woff2');font-weight:100 900}
+:root{color-scheme:light dark;--bg:light-dark(#fff,#151b20);--soft:light-dark(#eef4f6,#1f282f);--line:light-dark(#cfdce1,#34424c);--ink:light-dark(#13212b,#e9f0f3);--dim:light-dark(#50626e,#9fb1bc);--sea:light-dark(#086f92,#4fb9dc);--coral:light-dark(#c93a20,#ff8267);--on:light-dark(#fff,#0d1519)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 Archivo,system-ui,sans-serif;display:grid;grid-template:auto minmax(0,1fr)/minmax(0,1fr) 408px;overflow:hidden}
+button,select,input{font:inherit;color:inherit}
+button,select,input[type=number],input[type=text]{min-height:36px;border:1px solid var(--line);background:var(--bg);border-radius:6px;padding:4px 11px}
+button{cursor:pointer}button:hover{border-color:var(--sea)}
+button.go{background:var(--coral);border-color:var(--coral);color:var(--on);font-weight:600}
+:focus-visible{outline:3px solid var(--sea);outline-offset:1px}
+input[type=checkbox],input[type=radio]{width:18px;height:18px;accent-color:var(--sea);margin:0;flex:none}
+input[type=range]{accent-color:var(--coral);width:100%;height:26px;margin:0}
+h2{font-size:17px;margin:0 0 8px;font-weight:700}h3{font-size:14px;margin:18px 0 6px;font-weight:600}
+p{margin:0 0 10px}.dim{color:var(--dim)}.num{font-variant-numeric:tabular-nums}
+[hidden]{display:none!important}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style></head><body>
+<style>
+header{grid-column:1/-1;display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:8px 14px;background:var(--sea);color:var(--on)}
+header h1{font-size:21px;margin:0;font-weight:700}header .file{flex:1 1 160px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+header button{background:transparent;border-color:currentColor;min-height:40px}header button.go{background:var(--on);color:var(--sea);border-color:var(--on)}
+</style>
+<header><h1>NUD Viewer</h1><span class="file" id="fname">No model open</span><button id="open">Open files</button><button id="folder">Open folder</button><button id="stage">Open stage</button><button class="go" id="toExport">Export</button><input id="files" type="file" multiple hidden><input id="addIn" type="file" multiple hidden><input id="folderIn" type="file" webkitdirectory multiple hidden><input id="stageIn" type="file" webkitdirectory multiple hidden></header>
+<style>
+main{position:relative;display:grid;grid-template-rows:minmax(0,1fr) auto;background:#9ec9dc}
+#view{position:relative;overflow:hidden}#gl{width:100%;height:100%;display:block;touch-action:none;cursor:grab;outline-offset:-3px}#gl.drag{cursor:grabbing}
+.tools{position:absolute;inset:10px 10px auto;display:flex;gap:6px;flex-wrap:wrap;pointer-events:none}.tools>*{pointer-events:auto;box-shadow:0 1px 4px #0003;border-color:transparent}
+.tools label{display:flex;gap:7px;align-items:center;background:var(--bg);border-radius:6px;padding:4px 10px;min-height:36px;cursor:pointer}
+#hud{position:absolute;left:12px;bottom:10px;color:#fff;text-shadow:0 1px 3px #000a;font-size:13px;pointer-events:none}
+#msg{position:absolute;inset:auto 12px 12px auto;max-width:min(420px,80%);background:var(--bg);border-left:0;border-radius:6px;padding:9px 13px;box-shadow:0 2px 10px #0004}
+#load{position:absolute;inset:0;display:grid;place-content:center;gap:10px;text-align:center;background:#9ec9dc;color:#0d2a38;font-weight:600}#load i{display:block;width:260px;height:8px;background:#fff8;border-radius:4px;overflow:hidden}#load button{justify-self:center;font-weight:500;color:var(--ink)}#load b{display:block;height:100%;width:0;background:#c93a20}
+#drop{position:absolute;inset:0;border:4px dashed var(--coral);background:#fff9;display:grid;place-content:center;font-size:22px;font-weight:700;color:#13212b;pointer-events:none}
+.time{display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;gap:10px;align-items:center;background:var(--bg);padding:9px 14px}
+.time #play{width:44px;height:44px;padding:0;display:grid;place-content:center;background:var(--coral);color:var(--on);border-color:var(--coral)}.time input[type=number]{width:86px}
+#ed{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.ebar{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 6px;align-items:center}.ebar button,.ebar input{min-height:34px;padding:3px 10px}.ebar button[aria-pressed=true]{background:var(--sea);border-color:var(--sea);color:var(--on)}.ebar button:disabled{opacity:.45;cursor:default}
+.xyz{display:grid;grid-template-columns:repeat(3,minmax(0,1fr)) auto;gap:6px;margin-bottom:8px}.xyz label{display:flex;gap:5px;align-items:center}.xyz input{width:100%;padding:3px 5px;min-height:34px}.xyz button{min-height:34px;padding:3px 10px}
+#edit{border-bottom:1px solid var(--line);margin-bottom:14px;padding-bottom:6px}#edit h3{margin:12px 0 6px}
+.fr{display:flex;gap:6px;align-items:center}
+</style>
+<style>
+main.split{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}main.split .time{grid-column:1/-1}
+#uv{display:grid;grid-template-rows:auto minmax(0,1fr) auto;background:var(--bg);border-left:1px solid var(--line);min-height:0}
+.uvbar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:8px 10px}.uvbar h2{margin:0;flex:1 1 90px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.uvbar button,.uvbar select,.uvbar input{min-height:32px;padding:2px 8px;font-size:14px}.uvbar select{max-width:170px}.uvbar .grow{flex-basis:100%;height:0;margin-top:-6px}
+.uvbar button[aria-pressed=true]{background:var(--sea);border-color:var(--sea);color:var(--on)}.uvbar button:disabled{opacity:.45;cursor:default}
+.uvbar label{display:flex;gap:6px;align-items:center;font-size:14px}.uvbar input[type=number]{width:82px;padding:2px 6px}
+#uvBox{position:relative;overflow:hidden;background:#20282e}#uvBox canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:crosshair;outline-offset:-3px}
+#uvNone{position:absolute;inset:0;display:grid;place-content:center;text-align:center;color:#e9f0f3;padding:24px;pointer-events:none}
+#uvInfo{position:absolute;left:10px;bottom:8px;color:#fff;text-shadow:0 1px 3px #000;font-size:13px;pointer-events:none}
+@media(max-width:819px){main.split{height:auto;grid-template:min(44vh,380px) auto auto/minmax(0,1fr)}main.split #uv{border:0;grid-template-rows:auto min(60vh,460px) auto}}
+</style>
+<main><div id="view"><canvas id="gl" tabindex="0" aria-label="3D view of the model"></canvas>
+<canvas id="ed" hidden aria-hidden="true"></canvas>
+<div class="tools"><select id="cam" aria-label="Camera"><option value="game">Game view</option><option value="plaza">Plaza</option><option value="fight">Fight camera</option><option value="all">Whole model</option><option value="top">From above</option><option value="sel">Selected polygon</option></select>
+<select id="mode" aria-label="Shading"><option value="0">Shaded</option><option value="1">Texture only</option><option value="2">Vertex colour</option><option value="3">Lighting only</option><option value="4">Normals</option><option value="5">UV checker</option><option value="6">Alpha</option></select>
+<label><input type="checkbox" id="wire">Wireframe</label><label><input type="checkbox" id="bones">Bones</label><label><input type="checkbox" id="lvd">Collision</label><label><input type="checkbox" id="editOn">Edit mesh</label><label><input type="checkbox" id="uvOn">UV editor</label></div>
+<div id="hud" class="num"></div><div id="msg" role="status" hidden></div><div id="load"><span id="loadt">Open a .nud model, a model folder or a stage folder to start.</span><i hidden><b id="bar"></b></i><button id="sample">Open the sample stage</button></div><div id="drop" hidden>Drop to open</div></div>
+<section id="uv" aria-label="UV editor" hidden><div class="uvbar" id="uvTop"></div><div id="uvBox"><canvas tabindex="0" aria-label="UV layout"></canvas><div id="uvNone"></div><div id="uvInfo" class="num"></div></div><div class="uvbar" id="uvBot"></div></section>
+<div class="time"><button id="play" aria-label="Play"><svg width="18" height="18" viewBox="0 0 18 18" fill="currentColor"><path id="pp" d="M3 1l13 8-13 8z"/></svg></button><input type="range" id="seek" min="0" max="7199" value="0" step="1" aria-label="Animation frame"><span class="fr"><input type="number" id="frame" min="0" value="0" aria-label="Frame number"><span class="dim num" id="total">/ 0</span></span><select id="speed" aria-label="Playback speed"><option value=".25">¼×</option><option value="1" selected>1×</option><option value="4">4×</option><option value="16">16×</option></select></div></main>
+<style>
+aside{display:grid;grid-template-rows:auto minmax(0,1fr);border-left:1px solid var(--line);background:var(--bg)}
+nav{display:flex;overflow-x:auto;background:var(--soft);scrollbar-width:thin}nav button{border:0;border-radius:0;background:none;padding:10px 4px;min-height:44px;flex:1 0 auto;font-size:13px;color:var(--dim);font-weight:500}nav button[aria-selected=true]{background:var(--bg);color:var(--ink);box-shadow:inset 0 -3px var(--coral)}
+.panel{overflow:auto;padding:14px 16px 28px}
+.row{display:flex;gap:9px;align-items:center;padding:3px 0}.row>span:first-of-type{flex:1}.pick{flex:1;text-align:left;border:0;background:none;padding:4px 6px;overflow-wrap:anywhere}.pick.on{background:var(--soft);box-shadow:inset 3px 0 var(--coral);font-weight:600}
+details summary{cursor:pointer;padding:6px 0;overflow-wrap:anywhere}details .kids{padding-left:14px}
+dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 14px;margin:0}dt{color:var(--dim)}dd{margin:0;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.sw{width:34px;height:34px;border-radius:6px;border:1px solid var(--line);flex:none}
+.light{display:grid;grid-template-columns:auto auto minmax(0,1fr);gap:4px 10px;align-items:center;padding:9px 0;border-bottom:1px solid var(--line)}.light small{grid-column:3;font-size:13px;color:var(--dim)}
+canvas.plot{width:100%;height:110px;display:block;background:var(--soft);border-radius:6px;margin:6px 0}
+.tex{display:grid;grid-template-columns:repeat(auto-fill,minmax(98px,1fr));gap:10px}.tex button{padding:5px;height:auto;display:grid;gap:3px;text-align:left;font-size:13px;align-content:start}.tex canvas,#big{width:100%;height:84px;object-fit:contain;background:repeating-conic-gradient(#8887 0 25%,#ccc7 0 50%) 0/14px 14px}#big{height:230px;margin-bottom:8px}
+.p4{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;margin:2px 0 8px}.p4 input{width:100%;padding:3px 5px;min-height:34px}
+pre{background:var(--soft);border-radius:6px;padding:10px;overflow:auto;max-height:420px;font:13px/1.45 ui-monospace,Consolas,monospace;margin:8px 0}
+.fmt{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}.fmt label{border:1px solid var(--line);border-radius:6px;padding:9px;display:flex;gap:8px;align-items:center;min-height:44px;cursor:pointer}.fmt label:has(:checked){border-color:var(--coral);box-shadow:inset 0 0 0 1px var(--coral)}
+.opt{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,170px);gap:8px 12px;align-items:center;margin:14px 0}.opt select,.opt input{width:100%}.opt input[type=checkbox]{width:18px}
+table{border-collapse:collapse;width:100%;font-size:13px;font-variant-numeric:tabular-nums}td,th{padding:3px 8px 3px 0;text-align:left;border-bottom:1px solid var(--line);white-space:nowrap}.scroll{overflow:auto;max-height:260px}
+@media(max-width:819px){html,body{height:auto}body{display:block;overflow:auto}main{height:min(64vh,560px)}aside{border:0;display:block}.panel{overflow:visible}nav{position:sticky;top:0;z-index:2}.time{grid-template-columns:auto minmax(0,1fr) auto;padding:8px 10px}.time .fr{grid-column:2}.time select{grid-column:3}.time #seek{grid-column:2/4}}
+</style>
+<aside><nav role="tablist" id="tabs"></nav><div class="panel" id="panel" role="tabpanel"></div></aside>
+<script src="names.js"></script><script src="formats.js"></script><script src="mesh.js"></script><script src="shadow.js"></script><script src="export.js"></script><script src="pmx.js"></script><script src="viewer.js"></script><script src="uv.js"></script><script src="edit.js"></script>
+</body></html>

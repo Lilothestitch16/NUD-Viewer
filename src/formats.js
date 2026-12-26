@@ -1,0 +1,419 @@
+// Parsers for Smash 4 (Wii U) stage files. Works in the browser and in Node.
+(function (G) {
+'use strict';
+const td = new TextDecoder('latin1');
+class R { // big/little endian reader
+  constructor(u8, le) { this.b = u8; this.v = new DataView(u8.buffer, u8.byteOffset, u8.byteLength); this.p = 0; this.le = !!le; }
+  u8() { return this.b[this.p++]; }
+  u16() { const x = this.v.getUint16(this.p, this.le); this.p += 2; return x; }
+  s16() { const x = this.v.getInt16(this.p, this.le); this.p += 2; return x; }
+  u32() { const x = this.v.getUint32(this.p, this.le); this.p += 4; return x; }
+  s32() { const x = this.v.getInt32(this.p, this.le); this.p += 4; return x; }
+  f32() { const x = this.v.getFloat32(this.p, this.le); this.p += 4; return x; }
+  f16() { return half(this.u16()); }
+  f(n) { const a = []; while (n--) a.push(this.f32()); return a; }
+  str(at, max) { let e = at; const lim = max ? at + max : this.b.length; while (e < lim && this.b[e]) e++; return td.decode(this.b.subarray(at, e)); }
+}
+function half(h) {
+  const s = h & 0x8000 ? -1 : 1, e = (h >> 10) & 31, m = h & 1023;
+  return e === 0 ? s * m * 2 ** -24 : e === 31 ? (m ? NaN : s * Infinity) : s * (1 + m / 1024) * 2 ** (e - 15);
+}
+const hex = (x, n = 8) => (x >>> 0).toString(16).toUpperCase().padStart(n, '0');
+
+// ---------------------------------------------------------------- NUD
+function parseNUD(u8) {
+  const magic = td.decode(u8.subarray(0, 4));
+  if (magic !== 'NDP3' && magic !== 'NDWD') throw Error('Not a NUD file (magic ' + magic + ')');
+  const r = new R(u8, magic === 'NDWD'); r.p = 4;
+  const size = r.u32(), version = r.v.getUint16(8, false); r.p = 10;
+  const nMesh = r.u16(), boneStart = r.s16(), boneEnd = r.s16();
+  const idx0 = r.u32() + 0x30, idxSize = r.u32(), vtx0 = idx0 + idxSize, vtxSize = r.u32(), add0 = vtx0 + vtxSize, addSize = r.u32(), names = add0 + addSize;
+  const nud = { magic, size, version, boneStart, boneEnd, sphere: r.f(4), layout: { idx0, idxSize, vtx0, vtxSize, add0, addSize, names }, meshes: [] };
+  for (let i = 0; i < nMesh; i++) {
+    const s = r.f(4), centre = r.f(3), sortBias = r.f32();
+    const name = r.str(names + r.u32()), unk = r.u16();
+    nud.meshes.push({ name, centre, unk, sphere: s, sortBias, boneFlag: r.u16(), bone: r.s16(), nPoly: r.u16(), polyOff: r.u32(), polys: [] });
+  }
+  for (const m of nud.meshes) for (let i = 0; i < m.nPoly; i++) {
+    const h = { ip: r.u32() + idx0, vp: r.u32() + vtx0, ap: r.u32() + add0, nv: r.u16(), vs: r.u8(), us: r.u8(), mats: r.f && [r.u32(), r.u32(), r.u32(), r.u32()], ni: r.u16(), strip: r.u8(), flag: r.u8() };
+    const tail = u8.slice(r.p, r.p + 12); r.p += 12; const back = r.p;
+    const p = readPoly(r, h, m); p.materials = h.mats.filter(x => x).map(o => readMat(r, o, names));
+    p.index = i; p.tail = tail; m.polys.push(p); r.p = back;
+  }
+  return nud;
+}
+function readPoly(r, h, m) {
+  const n = h.nv, boneT = h.vs & 0xF0, nrmT = h.vs & 0xF, uvN = h.us >> 4, colT = h.us & 0xE, uvF = h.us & 1;
+  const pos = new Float32Array(n * 3), nrm = new Float32Array(n * 3), tan = new Float32Array(n * 4), bit = new Float32Array(n * 4), col = new Float32Array(n * 4).fill(.5); // 0.5 = neutral, stage vertex colours are stored half-range
+  const uv = Array.from({ length: uvN }, () => new Float32Array(n * 2)), bi = new Uint16Array(n * 4), bw = new Float32Array(n * 4);
+  const uo = [0, 0]; // where the UVs of the first two vertices are, to write edits back
+  const rv = i => {
+    pos.set(r.f(3), i * 3);
+    const g = nrmT >= 6 ? () => r.f16() : () => r.f32();
+    if (nrmT === 0) r.f32();
+    else if (nrmT <= 3) { r.f32(); nrm.set(r.f(3), i * 3); r.f32(); if (nrmT > 1) { bit.set(r.f(4), i * 4); tan.set(r.f(4), i * 4); } }
+    else if (nrmT === 6 || nrmT === 7) { nrm.set([g(), g(), g()], i * 3); g(); if (nrmT === 7) { bit.set([g(), g(), g(), g()], i * 4); tan.set([g(), g(), g(), g()], i * 4); } }
+    else throw Error('Unknown NUD normal type ' + nrmT);
+    if (boneT === 0x10) { for (let k = 0; k < 4; k++) bi[i * 4 + k] = r.u32(); bw.set(r.f(4), i * 4); }
+    else if (boneT === 0x20) { for (let k = 0; k < 4; k++) bi[i * 4 + k] = r.u16(); for (let k = 0; k < 4; k++) bw[i * 4 + k] = r.f16(); }
+    else if (boneT === 0x40) { for (let k = 0; k < 4; k++) bi[i * 4 + k] = r.u8(); for (let k = 0; k < 4; k++) bw[i * 4 + k] = r.u8() / 255; }
+    else if (boneT) throw Error('Unknown NUD bone type ' + boneT);
+  };
+  const ru = i => {
+    if (colT === 2) col.set([r.u8() / 255, r.u8() / 255, r.u8() / 255, r.u8() / 255], i * 4);
+    else if (colT === 4) col.set([r.f16(), r.f16(), r.f16(), r.f16()], i * 4);
+    else if (colT) throw Error('Unknown NUD colour type ' + colT);
+    if (i < 2) uo[i] = r.p; for (let k = 0; k < uvN; k++) uv[k].set(uvF ? [r.f32(), r.f32()] : [r.f16(), r.f16()], i * 2);
+  };
+  r.p = h.vp;
+  if (boneT) { for (let i = 0; i < n; i++) ru(i); r.p = h.ap; for (let i = 0; i < n; i++) rv(i); }
+  else for (let i = 0; i < n; i++) { rv(i); ru(i); if (m.bone >= 0) { bi[i * 4] = m.bone; bw[i * 4] = 1; } }
+  const raw = new Uint16Array(h.ni); r.p = h.ip; for (let i = 0; i < h.ni; i++) raw[i] = r.u16();
+  let tri = raw;
+  if ((h.strip & 0x40) === 0) { // strip with 0xFFFF restarts
+    const out = []; let s = 0;
+    for (let i = 0; i < raw.length; i++) {
+      if (raw[i] === 0xFFFF) { s = i + 1; continue; }
+      if (i - s < 2) continue;
+      const a = raw[i - 2], b = raw[i - 1], c = raw[i];
+      if (a === b || b === c || a === c) continue;
+      (i - s) & 1 ? out.push(b, a, c) : out.push(a, b, c);
+    }
+    tri = Uint16Array.from(out);
+  }
+  return { nv: n, pos, nrm, tan, bit, col, uv, bi, bw, idx: tri, hasNrm: nrmT > 0, hasTan: nrmT === 7 || nrmT === 2 || nrmT === 3, hasCol: !!colT, skinned: !!boneT, vertSize: h.vs, uvSize: h.us, strip: h.strip, polyFlag: h.flag, raw: raw.length, uvAt: uo[0], uvStride: uo[1] - uo[0], uvFloat: !!uvF };
+}
+function toHalf(v) { // nearest half float
+  const s = v < 0 || Object.is(v, -0) ? 0x8000 : 0; v = Math.abs(v); if (!(v < 65520)) return s | 0x7BFF; if (v < 2 ** -14) return s | Math.round(v * 2 ** 24);
+  let e = Math.floor(Math.log2(v)); if (2 ** e > v) e--; else if (2 ** (e + 1) <= v) e++; const m = Math.round((v / 2 ** e - 1) * 1024); return s | ((e + 15) << 10) + m;
+}
+function patchUV(u8, nud) { // a copy of the original .nud with the current UVs; every other byte stays the same
+  const o = u8.slice(), v = new DataView(o.buffer, o.byteOffset, o.byteLength), le = nud.magic === 'NDWD';
+  for (const m of nud.meshes) for (const p of m.polys) { if (!p.uvEdited) continue; const w = p.uvFloat ? 4 : 2; for (let i = 0; i < p.nv; i++) p.uv.forEach((u, k) => { if (!p.uvEdited.has(k)) return; for (let c = 0; c < 2; c++) { const at = p.uvAt + i * p.uvStride + (k * 2 + c) * w, x = u[i * 2 + c]; p.uvFloat ? v.setFloat32(at, x, le) : v.setUint16(at, toHalf(x), le); } }); }
+  return o;
+}
+function writeNUD(nud, src) { // the whole file from the model as it is now. Materials and names are copied from the original, so nothing unknown gets lost
+  const le = nud.magic === 'NDWD', S0 = new DataView(src.buffer, src.byteOffset, src.byteLength), L = nud.layout, meshes = nud.meshes, polys = meshes.flatMap(m => m.polys), al = (n, a = 16) => Math.ceil(n / a) * a;
+  const old = Array.from(src.subarray(L.names)), nameAt = new Map(), str = n => { if (nameAt.has(n)) return nameAt.get(n); const b = Array.from(n + '\0', c => c.charCodeAt(0) & 255); let at = -1; for (let i = 0; i + b.length <= old.length && at < 0; i++) if ((i === 0 || old[i - 1] === 0) && b.every((v, k) => old[i + k] === v)) at = i; if (at < 0) { while (old.length % 16) old.push(0); at = old.length; old.push(...b); } nameAt.set(n, at); return at; };
+  meshes.forEach(m => str(m.name)); while (old.length % 16) old.push(0);
+  const enc = polys.map(p => encodePoly(p, le)), mats = new Map(); let at = al(0x30 + meshes.length * 0x30 + polys.length * 0x30); for (const p of polys) for (const m of p.materials) if (!mats.has(m)) { mats.set(m, at); at = al(at + m.raw[1] - m.raw[0]); }
+  const idx0 = at; let ni = 0, nv = 0, na = 0; for (const e of enc) { e.ip = ni; ni = al(ni + e.idx.length); e.vp = nv; nv = al(nv + e.vtx.length); e.ap = e.add ? na : 0; if (e.add) na = al(na + e.add.length); }
+  const vtx0 = idx0 + ni, add0 = vtx0 + nv, names = add0 + na, o = new Uint8Array(names + old.length), v = new DataView(o.buffer), u32 = (p, x) => v.setUint32(p, x >>> 0, le), u16 = (p, x) => v.setUint16(p, x & 0xFFFF, le), f32 = (p, x) => v.setFloat32(p, x, le);
+  o.set(src.subarray(0, 0x30)); u32(4, o.length); u16(10, meshes.length); u32(16, idx0 - 0x30); u32(20, ni); u32(24, nv); u32(28, na); nud.sphere.forEach((x, i) => f32(32 + i * 4, x));
+  let pi = 0x30 + meshes.length * 0x30, k = 0; meshes.forEach((m, i) => { const h = 0x30 + i * 0x30; m.sphere.forEach((x, c) => f32(h + c * 4, x)); (m.centre || m.sphere).slice(0, 3).forEach((x, c) => f32(h + 16 + c * 4, x)); f32(h + 28, m.sortBias); u32(h + 32, str(m.name)); u16(h + 36, m.unk || 0); u16(h + 38, m.boneFlag); u16(h + 40, m.bone); u16(h + 42, m.polys.length); u32(h + 44, pi);
+    for (const p of m.polys) { const e = enc[k++]; u32(pi, e.ip); u32(pi + 4, e.vp); u32(pi + 8, e.ap); u16(pi + 12, p.nv); o[pi + 14] = p.vertSize; o[pi + 15] = p.uvSize; p.materials.forEach((x, c) => u32(pi + 16 + c * 4, mats.get(x))); u16(pi + 32, p.idx.length); o[pi + 34] = p.strip | 0x40; o[pi + 35] = p.polyFlag; o.set(p.tail, pi + 36); pi += 0x30; o.set(e.idx, idx0 + e.ip); o.set(e.vtx, vtx0 + e.vp); if (e.add) o.set(e.add, add0 + e.ap); } });
+  for (const [m, to] of mats) { o.set(src.subarray(m.raw[0], m.raw[1]), to); for (const [n, p] of Object.entries(m.at)) if (n !== 'NU_materialHash') m.params[n].forEach((x, i) => { if (Math.fround(x) !== S0.getFloat32(p + i * 4, le)) f32(to + p - m.raw[0] + i * 4, x); }); }
+  o.set(old, names); return o;
+}
+function encodePoly(p, le) { // indices and vertices of one polygon, in the vertex format it says it has
+  const n = p.nv, boneT = p.vertSize & 0xF0, nrmT = p.vertSize & 0xF, uvN = p.uvSize >> 4, colT = p.uvSize & 0xE, uvF = p.uvSize & 1, half = nrmT >= 6, nSize = nrmT === 0 ? 4 : half ? (nrmT === 7 ? 24 : 8) : nrmT === 1 ? 20 : 52, A = 12 + nSize + ({ 0x10: 32, 0x20: 16, 0x40: 8 }[boneT] || 0), B = (colT === 2 ? 4 : colT === 4 ? 8 : 0) + uvN * (uvF ? 8 : 4);
+  const idx = new Uint8Array(p.idx.length * 2), iv = new DataView(idx.buffer); p.idx.forEach((x, i) => iv.setUint16(i * 2, x, le)); const one = new Uint8Array(n * (boneT ? B : A + B)), two = boneT ? new Uint8Array(n * A) : null, V1 = new DataView(one.buffer), V2 = two ? new DataView(two.buffer) : V1; let q = 0, v = V1;
+  const f = x => { v.setFloat32(q, x, le); q += 4; }, h = x => { v.setUint16(q, toHalf(x), le); q += 2; }, b = x => v.setUint8(q++, Math.max(0, Math.min(255, Math.round(x * 255)))), four = (a, i, g) => { for (let c = 0; c < 4; c++) g(a[i * 4 + c]); };
+  const geo = i => { for (let c = 0; c < 3; c++) f(p.pos[i * 3 + c]); const g = half ? h : f; if (nrmT === 0) f(1); else { if (!half) f(1); for (let c = 0; c < 3; c++) g(p.nrm[i * 3 + c]); g(1); if (nrmT === 7 || (!half && nrmT > 1)) { four(p.bit, i, g); four(p.tan, i, g); } }
+    if (boneT === 0x10) { for (let c = 0; c < 4; c++) { v.setUint32(q, p.bi[i * 4 + c], le); q += 4; } four(p.bw, i, f); } else if (boneT === 0x20) { for (let c = 0; c < 4; c++) { v.setUint16(q, p.bi[i * 4 + c], le); q += 2; } four(p.bw, i, h); } else if (boneT === 0x40) { for (let c = 0; c < 4; c++) v.setUint8(q++, p.bi[i * 4 + c]); four(p.bw, i, b); } };
+  const col = i => { if (colT === 2) four(p.col, i, b); else if (colT === 4) four(p.col, i, h); for (let k = 0; k < uvN; k++) for (let c = 0; c < 2; c++) (uvF ? f : h)(p.uv[k] ? p.uv[k][i * 2 + c] : 0); };
+  if (boneT) { for (let i = 0; i < n; i++) col(i); q = 0; v = V2; for (let i = 0; i < n; i++) geo(i); } else for (let i = 0; i < n; i++) { geo(i); col(i); } return { idx, vtx: one, add: two };
+}
+function readMat(r, off, names) {
+  r.p = off; const m = { flags: r.u32(), raw: [off, 0], at: {} }; r.u32();
+  m.src = r.u16(); const nt = r.u16(); m.dst = r.u16(); m.alphaTest = r.u8(); m.alphaFunc = r.u8(); m.refAlpha = r.u16(); m.cull = r.u16(); r.u32(); m.unk = r.u32(); m.zBias = r.s32();
+  m.textures = []; m.params = {};
+  for (let i = 0; i < nt; i++) { const t = { id: r.u32() }; r.p += 6; t.mapMode = r.u16(); t.wrapS = r.u8(); t.wrapT = r.u8(); t.min = r.u8(); t.mag = r.u8(); t.mip = r.u8(); t.unk = r.u8(); r.p += 4; t.unk2 = r.s16(); m.textures.push(t); }
+  if (r.v.getUint32(r.p, r.le) || r.v.getUint32(r.p + 4, r.le)) for (;;) {
+    const at = r.p, next = r.u32(), no = r.u32(); r.p += 3; const n = r.u8(); r.u32();
+    if (n) { const k = r.str(names + no); if (k === 'NU_materialHash') m.hash = r.v.getUint32(r.p, r.le); m.at[k] = r.p; m.params[k] = r.f(n); }
+    if (!next) break; r.p = at + next;
+  } else r.p += 16;
+  m.raw[1] = Math.min(r.p, r.b.length);
+  assignRoles(m);
+  return m;
+}
+const DUMMY = { 0x10101000: 'stage cube low', 0x10102000: 'stage cube high', 0x10080000: 'dummy ramp', 0x10040001: 'pokemon stadium', 0x10040000: 'punch-out', 0x10100000: 'shadow map' };
+function assignRoles(m) { // low flag byte says which maps exist; the slot order is fixed
+  const f = m.flags, lo = f & 0xFF, b3 = f >> 8 & 0xFF, dr = !!(lo & 0x20), sph = !!(lo & 0x10), rc = !!(lo & 4), nrm = !!(lo & 2);
+  const d3 = (b3 & 0x91) === 0x91 || (b3 & 0x96) === 0x96 || (b3 & 0x99) === 0x99, o = [];
+  if (lo & 1 || (f >>> 28) === 0xB) o.push('diffuse');
+  if (sph) o.push('sphere');
+  if (rc && !nrm && (dr || d3)) o.push('diffuse2');
+  if (d3) o.push('diffuse3');
+  if (lo & 8 && dr) o.push('stage');
+  if (rc && !dr && !sph) o.push('cube');
+  if (lo & 8 && !dr) o.push('blend');
+  if (nrm) o.push('normal');
+  if (rc && dr) o.push('ramp');
+  if (dr) o.push('dummyramp');
+  // NU_colorSampler2UV marks layered textures with a UV set each. 0x40 (light shafts) only uses the first: its second one is a placeholder.
+  if (m.params.NU_colorSampler2UV && !(lo & 0x0E)) { o.length = 1; if ((f >>> 16 & 0xC0) === 0x80) o.push('layer2', 'layer3'); }
+  m.roles = m.textures.map((t, i) => o[i] || 'extra');
+  // No diffuse map and not an effect material: these only cast or receive shadows, or are placeholders. The game does not draw their texture.
+  m.tint = !(lo & 1) && (f >>> 28) !== 0xB && m.textures.length > 0 && !o.length && m.src > 0 && m.dst === 1; // but one that blends normally is a real surface coloured by its vertices, like the dark water round Delfino Plaza's town (its texture is plain white)
+  if (m.tint) m.roles[0] = 'diffuse';
+  m.helper = !(lo & 1) && (f >>> 28) !== 0xB && m.textures.length > 0 && !o.length && !m.tint;
+  m.times = m.roles.includes('blend') && ((f >>> 16 & 0xFF) === 0x44 || (f >>> 16 & 0xFF) === 0x93); // the second texture multiplies the first (moving light bands), where 0x41 blends by vertex alpha
+  m.scrolls = !!(f & 0x800); // NU_*SamplerUV.zw is movement per second. Without this bit it is a fixed offset, often animated by an .mta.
+  m.lit = (f >>> 24 & 0xF) >= 4; m.blendOn = !!(m.src || m.dst);
+  m.zWrite = !m.blendOn; m.cut = m.alphaTest ? m.refAlpha & 255 : -1; // draw only alpha above this; settle() has the rest m.glow = !!(lo & 0x80);
+}
+
+// The texture transform a material asks for. time: seconds, for the ones that scroll by themselves. -> [scale x, scale y, move x, move y]; uv' = scale * (uv + move)
+function matUV(m, p, key, over, time = 0) { const v = p[key] || (key === 'NU_normalSamplerAUV' ? p.NU_colorSamplerUV : null) || [1, 1, 0, 0], k = m.scrolls && !(over && over[key]) ? time : 1; if (key !== 'NU_colorSamplerUV' || (m.flags >>> 28) !== 0xB) return [v[0], v[1], v[2] * k, v[3] * k];
+  const s = p.NU_effScaleUV || [1, 1], t = p.NU_effTransUV || [0, 0]; return [v[0] * (s[0] || 1), v[1] * (s[1] || 1), v[2] * k + t[0], v[3] * k + t[1]]; }
+const matGain = p => { const a = p.NU_finalColorGain, b = p.NU_effColorGain; return a && b ? a.map((v, i) => v * b[i]) : a || b || null; };
+const layerUV = p => p.NU_normalSamplerBUV ? 'NU_normalSamplerBUV' : 'NU_colorSampler2UV';
+// Plain transparency (1, 1) on a surface that is solid apart from cut-out holes, such as a grid platform, still hides what is behind it. Haze, water and glows do not.
+function settle(p, t) { const m = p.materials[0]; if (!m || !m.blendOn || m.src !== 1 || m.dst !== 1 || p.zt === (t || null) && p.zc === p.col) return m; p.zt = t || null; p.zc = p.col;
+  if (t && t.soft === undefined) { let n = 0, px = null; try { px = decodeTex(t); } catch (e) { /* unreadable: treat as solid */ } if (px) for (let i = 3; i < px.length; i += 4) if (px[i] > 8 && px[i] < 247) n++; t.soft = px && px.length ? n * 4 / px.length : 0; }
+  let solid = !t || t.soft < .12; for (let i = 3; solid && i < p.col.length; i += 4) if (p.col[i] < .49) solid = false; m.zWrite = solid; m.cut = m.alphaTest ? m.refAlpha & 255 : solid ? 0 : -1; return m; } // clear pixels are skipped, so that a hole hides nothing
+// Everything else shows its vertex colour doubled. The tint over Delfino Plaza's water does not: measured from game screenshots
+const diffuseColor = m => { const c = m.params.NU_diffuseColor || [1, 1, 1, 1]; return m.tint ? [c[0] / 2, c[1] / 2, c[2] / 2, c[3]] : c; };
+function opaque(t) { if (t.opaque === undefined) { const px = decodeTex(t); t.opaque = true; for (let i = 3; i < px.length; i += 4) if (px[i] < 250) { t.opaque = false; break; } } return t.opaque; }
+// ---------------------------------------------------------------- MTA (material animation)
+function parseMTA(u8) {
+  if (td.decode(u8.subarray(0, 4)) !== 'MTA4') throw Error('Not an MTA file'); const r = new R(u8), U = o => r.v.getUint32(o), H = o => r.v.getUint16(o), F = o => r.v.getFloat32(o);
+  const m = { version: U(4), header: U(8), start: U(12), end: U(16), fps: U(20) || 60, mats: [], vis: [] };
+  for (let i = 0, n = U(24), at = U(28); i < n; i++) { const e = U(at + i * 4), x = { name: r.str(U(e)), hash: U(e + 4), hash2: U(e + 28), props: [], pat: null };
+    if (u8[e + 16]) { const q = U(U(e + 20)); if (q) { x.pat = { tex: U(q), frames: U(q + 12) + 1, keys: [] }; for (let k = 0, c = U(q + 4), o = U(q + 8); k < c; k++) x.pat.keys.push({ tex: U(o + k * 8), frame: U(o + k * 8 + 4) }); } }
+    for (let k = 0, c = U(e + 8), o = U(e + 12); k < c; k++) { const q = U(o + k * 4), size = U(q + 8), frames = U(q + 12), d = U(q + 20), v = new Float32Array(size * frames); for (let j = 0; j < v.length; j++) v[j] = F(d + j * 4); x.props.push({ name: r.str(U(q)), size, frames, v }); } m.mats.push(x); }
+  for (let i = 0, n = U(32), at = U(36); i < n; i++) { const e = U(at + i * 4), d = U(e + 8), x = { name: r.str(U(e)), frames: U(d) + 1, keys: [] }; for (let k = 0, c = H(d + 6), o = U(d + 8); k < c; k++) x.keys.push({ frame: H(o + k * 4), on: u8[o + k * 4 + 2] !== 0 }); m.vis.push(x); }
+  // some headers hold nonsense frame counts, so the length comes from the tracks themselves
+  m.frames = Math.max(1, ...m.mats.flatMap(x => [x.pat ? x.pat.frames : 1, ...x.props.map(p => p.frames)]), ...m.vis.map(v => Math.max(...v.keys.map(k => k.frame), v.keys.length > 1 ? v.frames - 1 : 0) + 1)); if (m.header > m.frames && m.header <= m.frames * 2) m.frames = m.header; return m;
+}
+const mtaProp = (p, f) => { const k = (f % p.frames) * p.size; return Array.from(p.v.subarray(k, k + p.size)); };
+const mtaPat = (p, f) => { let t = p.tex; f %= p.frames; for (const k of p.keys) { if (f < k.frame) break; t = k.tex; } return t; };
+const mtaVis = (v, f) => { let on = true; for (const k of v.keys) { if (f < k.frame) break; on = k.on; } return on; };
+const mtaFor = (mta, m) => mta ? mta.mats.filter(x => x.hash === m.hash || x.hash2 && x.hash2 === m.hash) : [];
+function mtaMat(mta, m, f) { // what an .mta changes on one material at a whole frame -> { params, tex } or null
+  const l = mtaFor(mta, m); if (!l.length) return null; f = Math.floor(f) % mta.frames; const o = { params: {}, tex: null }; for (const x of l) { for (const p of x.props) if (p.frames) o.params[p.name] = mtaProp(p, f); if (x.pat) o.tex = mtaPat(x.pat, f); } return o;
+}
+function mtaHidden(mta, nud, vbn, f) { // indices of the meshes an .mta hides at a frame. A track names a mesh, or a bone whose meshes all go
+  const out = new Set(); if (!mta) return out; f = Math.floor(f) % mta.frames; for (const v of mta.vis) { if (mtaVis(v, f)) continue; mtaMeshes(v, nud, vbn).forEach(i => out.add(i)); } return out;
+}
+function mtaMeshes(v, nud, vbn) { const hit = nud.meshes.flatMap((m, i) => m.name === v.name || m.visOf === v.name /* made from that mesh in the editor */ ? [i] : []); if (hit.length || !vbn) return hit; const b = vbn.bones.findIndex(x => x.name === v.name); if (b < 0) return []; const under = i => { for (; i >= 0; i = vbn.bones[i].parent) if (i === b) return true; return false; }; return nud.meshes.flatMap((m, i) => m.bone >= 0 && under(m.bone) ? [i] : []); }
+// ---------------------------------------------------------------- NUT (Wii U NTWU, plus linear NTP3)
+const FMT = { 0: 'BC1', 1: 'BC2', 2: 'BC3', 14: 'RGBA', 17: 'RGBA', 21: 'BC4', 22: 'BC5' };
+function parseNUT(u8) {
+  const magic = td.decode(u8.subarray(0, 4)), r = new R(u8, magic === 'NTWD');
+  if (!['NTWU', 'NTP3', 'NTWD'].includes(magic)) throw Error('Not a NUT file');
+  const n = r.v.getUint16(6, magic === 'NTWD'); let h = 16; const out = [];
+  for (let i = 0; i < n; i++) {
+    r.p = h; const total = r.u32(); r.u32(); const dataSize = r.u32(), hs = r.u16(); r.u16(); r.u8(); const mips = r.u8(); r.u8(); const type = r.u8();
+    const w = r.u16(), hh = r.u16(); r.u32(); const caps = r.u32();
+    const data = r.u32() + h, mipData = r.u32() + h, gtx = r.u32() + h; r.u32();
+    const cube = (caps & 0x200) !== 0, faces = cube ? 6 : 1; let id = 0;
+    for (let q = h + 0x30; q < h + hs; q += 4) if (r.v.getUint32(q, false) === 0x47494458) { id = r.v.getUint32(q + 8, r.le); break; }
+    const t = { id, w, h: hh, type, fmt: FMT[type] || 'type ' + type, mips, cube, faces: [], tileMode: 0, total, dataSize };
+    if (magic === 'NTWU') {
+      r.p = gtx; const g = {}; for (const k of ['dim', 'width', 'height', 'depth', 'numMips', 'format', 'aa', 'use', 'imageSize', 'imagePtr', 'mipSize', 'mipPtr', 'tileMode', 'swizzle', 'alignment', 'pitch']) g[k] = r.u32();
+      t.gtx = g; t.tileMode = g.tileMode; t.swizzle = g.swizzle;
+      if (FMT[type]) for (let f = 0; f < faces; f++) t.faces.push(untile(u8.subarray(data, data + g.imageSize), w, hh, t.fmt, g, f));
+    } else if (FMT[type]) { const s = levelSize(w, hh, t.fmt); for (let f = 0; f < faces; f++) t.faces.push(u8.slice(data + f * s, data + (f + 1) * s)); }
+    out.push(t); h += magic === 'NTP3' ? total : hs;
+  }
+  return { magic, textures: out };
+}
+const blk = f => f === 'RGBA' ? 4 : f === 'BC1' || f === 'BC4' ? 8 : 16;
+const levelSize = (w, h, f) => f === 'RGBA' ? w * h * 4 : ((w + 3) >> 2) * ((h + 3) >> 2) * blk(f);
+function untile(src, w, h, fmt, g, slice) { // GX2 (AMD R600) 2D/1D thin tiling, 2 pipes / 4 banks
+  const bpe = blk(fmt), bpp = bpe * 8, bc = fmt !== 'RGBA', W = bc ? (w + 3) >> 2 : w, H = bc ? (h + 3) >> 2 : h, out = new Uint8Array(W * H * bpe);
+  const pitch = g.pitch, sliceBytes = g.imageSize / Math.max(1, g.depth), tm = g.tileMode, pSw = (g.swizzle >> 8) & 1, bSw = (g.swizzle >> 9) & 3;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    let px;
+    const x0 = x & 1, x1 = x >> 1 & 1, x2 = x >> 2 & 1, y0 = y & 1, y1 = y >> 1 & 1, y2 = y >> 2 & 1;
+    if (bpp === 32) px = x0 | x1 << 1 | y0 << 2 | x2 << 3 | y1 << 4 | y2 << 5;
+    else if (bpp === 64) px = x0 | y0 << 1 | x1 << 2 | x2 << 3 | y1 << 4 | y2 << 5;
+    else px = y0 | x0 << 1 | x1 << 2 | x2 << 3 | y1 << 4 | y2 << 5;
+    const el = px * bpe; let a;
+    if (tm === 0 || tm === 1) a = (y * pitch + x) * bpe + slice * sliceBytes;
+    else if (tm === 2 || tm === 3) a = ((y >> 3) * (pitch >> 3) + (x >> 3)) * 64 * bpe + el + slice * sliceBytes;
+    else {
+      let pipe = ((y >> 3) ^ (x >> 3)) & 1, bank = (((y >> 5) ^ (x >> 3)) & 1) | 2 * (((y >> 4) ^ (x >> 4)) & 1);
+      const bp = ((pipe + 2 * bank) ^ (pSw + 2 * bSw + slice * 2)) & 7; pipe = bp & 1; bank = bp >> 1;
+      const macro = ((x >> 5) + (pitch >> 5) * (y >> 4)) * 512 * bpe + slice * sliceBytes, t = el + macro / 8;
+      a = (Math.floor(t / 256) * 2048) + (t & 255) + (pipe << 8) + (bank << 9);
+    }
+    const o = (y * W + x) * bpe; for (let k = 0; k < bpe; k++) out[o + k] = src[a + k];
+  }
+  return out;
+}
+function decodeTex(t, face = 0) { // -> RGBA8
+  if (t['_rgba' + face]) return t['_rgba' + face];
+  const { w, h, fmt } = t, s = t.faces[face], o = new Uint8Array(w * h * 4); if (!s) return o.fill(255);
+  if (fmt === 'RGBA') o.set(s.subarray(0, o.length)); // GX2 R8G8B8A8
+  else { const bs = blk(fmt), W = (w + 3) >> 2; for (let i = 0; i < s.length / bs; i++) decodeBlock(s, i * bs, fmt, o, (i % W) * 4, Math.floor(i / W) * 4, w, h); }
+  return t['_rgba' + face] = o;
+}
+function decodeBlock(s, p, fmt, o, X, Y, w, h) {
+  const px = new Uint8Array(64);
+  const colour = (q, four) => {
+    const a = s[q] | s[q + 1] << 8, b = s[q + 2] | s[q + 3] << 8, e = v => [(v >> 11) * 255 / 31, (v >> 5 & 63) * 255 / 63, (v & 31) * 255 / 31], c = [e(a), e(b)];
+    if (a > b || four) { c.push(c[0].map((v, i) => (2 * v + c[1][i]) / 3), c[0].map((v, i) => (v + 2 * c[1][i]) / 3)); } else c.push(c[0].map((v, i) => (v + c[1][i]) / 2), [0, 0, 0, 0]);
+    for (let i = 0; i < 16; i++) { const k = s[q + 4 + (i >> 2)] >> (i & 3) * 2 & 3, v = c[k]; px[i * 4] = v[0] + .5; px[i * 4 + 1] = v[1] + .5; px[i * 4 + 2] = v[2] + .5; px[i * 4 + 3] = v.length === 4 ? 0 : 255; }
+  };
+  const alpha = (q, ch) => {
+    const a = s[q], b = s[q + 1], t = [a, b]; if (a > b) for (let i = 1; i < 7; i++) t.push(((7 - i) * a + i * b) / 7); else { for (let i = 1; i < 5; i++) t.push(((5 - i) * a + i * b) / 5); t.push(0, 255); }
+    for (let i = 0; i < 16; i++) { const bit = i * 3, by = q + 2 + (bit >> 3), v = (s[by] | (by + 1 < q + 8 ? s[by + 1] << 8 : 0)) >> (bit & 7) & 7; px[i * 4 + ch] = t[v] + .5; }
+  };
+  if (fmt === 'BC1') colour(p); else if (fmt === 'BC2') { colour(p + 8, 1); for (let i = 0; i < 16; i++) px[i * 4 + 3] = (s[p + (i >> 1)] >> (i & 1) * 4 & 15) * 17; }
+  else if (fmt === 'BC3') { colour(p + 8, 1); alpha(p, 3); }
+  else if (fmt === 'BC4') { alpha(p, 0); for (let i = 0; i < 16; i++) { px[i * 4 + 1] = px[i * 4 + 2] = px[i * 4]; px[i * 4 + 3] = 255; } }
+  else { alpha(p, 0); alpha(p + 8, 1); for (let i = 0; i < 16; i++) { const a = px[i * 4] / 127.5 - 1, b = px[i * 4 + 1] / 127.5 - 1; px[i * 4 + 2] = (Math.sqrt(Math.max(0, 1 - a * a - b * b)) + 1) * 127.5; px[i * 4 + 3] = 255; } }
+  for (let j = 0; j < 4; j++) for (let i = 0; i < 4; i++) if (X + i < w && Y + j < h) o.set(px.subarray((j * 4 + i) * 4, (j * 4 + i) * 4 + 4), ((Y + j) * w + X + i) * 4);
+}
+
+// ---------------------------------------------------------------- VBN
+function parseVBN(u8) {
+  const le = td.decode(u8.subarray(0, 4)) === ' NBV', r = new R(u8, le); r.p = 4; const v = [r.u16(), r.u16()], n = r.u32(), types = [r.u32(), r.u32(), r.u32(), r.u32()], bones = [];
+  for (let i = 0; i < n; i++) { const name = r.str(r.p, 64); r.p += 64; const type = r.u32(), parent = r.s32(), hash = r.u32(); bones.push({ name, type, parent: parent < 0 || parent >= n ? -1 : parent, hash, index: i }); }
+  for (const b of bones) { b.t = r.f(3); b.r = r.f(3); b.s = r.f(3); b.q = eulerQ(b.r); }
+  const vbn = { version: v, types, bones }; vbn.rest = worldMats(bones); vbn.inv = vbn.rest.map(M.inv); return vbn;
+}
+
+// ---------------------------------------------------------------- OMO
+function parseOMO(u8) {
+  const r = new R(u8); if (td.decode(u8.subarray(0, 4)) !== 'OMO ') throw Error('Not an OMO file');
+  r.p = 4; const ver = [r.u16(), r.u16()], flags = r.u32(); r.u16(); const n = r.u16(), frames = r.u16(), stride = r.u16(), no = r.u32(), io = r.u32(), ko = r.u32();
+  const nodes = [];
+  for (let i = 0; i < n; i++) {
+    r.p = no + i * 16; const f = r.u32(), o = { flags: f, hash: r.u32(), inter: r.u32(), key: r.u32(), hasT: !!(f >>> 24 & 1), hasR: !!(f >>> 24 & 2), hasS: !!(f >>> 24 & 4) };
+    r.p = io + o.inter; const tf = f >> 16 & 0xFF, rf = f >> 8 & 0xF0, sf = f & 0xFF, sc = f >> 8 & 0xF; let k = 0;
+    if (o.hasT) { if (tf & 0x20) { o.tm = 'const'; o.t0 = r.f(3); } else if (tf & 0x08) { o.tm = 'lerp16'; o.t0 = r.f(3); o.t1 = r.f(3); o.tk = k; k += 6; } else { o.tm = 'float'; o.tk = k; k += tf & 0x04 ? 12 : 16; /* without 0x04 a fourth value, 1.0, follows */ } }
+    if (o.hasR) {
+      if (rf === 0x70) { o.rm = 'const xyz'; o.r0 = r.f(3); } else if (rf === 0x60) { o.rm = 'lerp16 z'; o.r0 = r.f(3); o.r1 = r.f32(); o.rk = k; k += 2; } /* turns about one axis: only z moves */ else if (rf === 0x50) { o.rm = 'lerp16'; o.r0 = r.f(3); o.r1 = r.f(3); o.rk = k; k += 6; }
+      else if (rf === 0xA0) { o.rm = 'packed16'; o.rk = k; k += 8; } else { o.rm = 'float quat'; o.rk = k; k += 16; }
+    }
+    if (o.hasS) { if (sc === 2 || sc === 3) { o.sm = 'const'; o.s0 = r.f(3); } else { o.sm = 'lerp16'; o.s0 = r.f(3); o.s1 = r.f(3); o.sk = k; k += 6; } }
+    o.bytes = k; nodes.push(o);
+  }
+  const V = r.v, g16 = (a, i) => V.getUint16(a + i * 2) / 65535, g32 = (a, i) => V.getFloat32(a + i * 4), W = (x, y, z) => Math.sqrt(Math.max(0, 1 - x * x - y * y - z * z));
+  const sample = (o, fr) => {
+    const a = ko + stride * fr + o.key, out = {};
+    if (o.hasT) out.t = o.tm === 'const' ? o.t0.slice() : o.tm === 'lerp16' ? [0, 1, 2].map(i => o.t0[i] + o.t1[i] * g16(a + o.tk, i)) : [0, 1, 2].map(i => g32(a + o.tk, i));
+    if (o.hasR) { if (o.rm === 'lerp16 z') { const q = [o.r0[0], o.r0[1], o.r0[2] + o.r1 * g16(a + o.rk, 0)]; out.q = [...q, W(...q)]; } else if (o.rm === 'float quat') out.q = [0, 1, 2, 3].map(i => g32(a + o.rk, i)); else if (o.rm === 'packed16') out.q = [0, 1, 2, 3].map(i => g16(a + o.rk, i) * 2 - 1); else { const q = o.rm === 'const xyz' ? o.r0.slice() : [0, 1, 2].map(i => o.r0[i] + o.r1[i] * g16(a + o.rk, i)); out.q = [...q, W(...q)]; } }
+    if (o.hasS) out.s = o.sm === 'const' ? o.s0.slice() : [0, 1, 2].map(i => o.s0[i] + o.s1[i] * g16(a + o.sk, i));
+    return out;
+  };
+  return { version: ver, flags, frames, stride, nodes, sample };
+}
+function poseAt(vbn, omo, frame) { // local TRS per bone, interpolated between whole frames
+  const bones = vbn.bones.map(b => ({ parent: b.parent, t: b.t, q: b.q, s: b.s }));
+  if (omo) {
+    const n = omo.frames; let f = ((frame % n) + n) % n; const a = Math.floor(f), k = f - a, b = Math.min(a + 1, n - 1);
+    for (const o of omo.nodes) { const i = vbn.bones.findIndex(x => x.hash === o.hash); if (i < 0) continue; const A = omo.sample(o, a), B = k ? omo.sample(o, b) : A, mix = (x, y) => x.map((v, j) => v + (y[j] - v) * k);
+      if (A.t) bones[i].t = mix(A.t, B.t); if (A.s) bones[i].s = mix(A.s, B.s);
+      if (A.q) { let q = B.q; if (A.q.reduce((s, v, j) => s + v * q[j], 0) < 0) q = q.map(v => -v); q = mix(A.q, q); const l = Math.hypot(...q) || 1; bones[i].q = q.map(v => v / l); } }
+  }
+  return bones;
+}
+
+// ---------------------------------------------------------------- light.bin
+const LIGHT_SETS = ['Fighter', ...Array.from({ length: 16 }, (_, i) => 'Stage ' + i)];
+function parseLIGH(u8) {
+  const r = new R(u8); if (td.decode(u8.subarray(0, 4)) !== 'LIGH') throw Error('Not a light.bin file');
+  r.p = 4; const version = r.u32(), count = r.u32(), step = Math.max(1, r.u32()), start = r.u32(), stride = (u8.length - start) / count;
+  const V = r.v;
+  const sample = (fr, set, li) => { const a = start + stride * fr + (set * 29 + li * 7) * 4; return { on: V.getInt32(a), dir: [V.getFloat32(a + 4), V.getFloat32(a + 8), V.getFloat32(a + 12)], hsv: [V.getFloat32(a + 16), V.getFloat32(a + 20), V.getFloat32(a + 24)], at: a }; };
+  const mask = (fr, set) => V.getUint32(start + stride * fr + (set * 29 + 28) * 4);
+  const tail = fr => { const o = []; for (let i = 17 * 29 * 4; i < stride; i += 4) o.push(V.getUint32(start + stride * fr + i)); return o; };
+  // Camera-move files keep the lights still after the move. That tail is not animation, so it is left out.
+  const diff = (a, b) => { let m = 0; for (let s = 0; s < 17; s++) for (let k = 0; k < 4; k++) { const A = sample(a, s, k), B = sample(b, s, k); if (A.on !== B.on) return 9; if (A.on >= 0) for (let c = 0; c < 3; c++) m = Math.max(m, A.on ? Math.abs(A.dir[c] - B.dir[c]) : 0, Math.abs(A.hsv[c] - B.hsv[c]) * (c ? 1 : 1 / 360)); } return m; };
+  let end = count - 1, jump = 0; while (end > 0 && diff(end - 1, count - 1) < 1e-4) end--; for (let i = 1; i <= end; i++) jump = Math.max(jump, diff(i - 1, i));
+  const frames = end + 1, loops = frames === count && diff(end, 0) <= jump * 2 + 1e-4, L = { version, frames, count, step, header: step, start, stride, loops, sample, mask, tail, cap: 0, pair: false /* cap is the length of the .omo this file belongs to, so the lights last exactly as long */, get used() { return L.pair ? Math.min(count, Math.ceil((L.cap - 1) / L.step) + 1) : loops || !L.cap ? frames : Math.min(frames, Math.ceil((L.cap - 1) / L.step) + 1); }, get length() { return L.pair ? L.cap : loops ? frames * L.step : Math.min((frames - 1) * L.step + 1, L.cap || Infinity); } };
+  L.at = (frame, set) => { if (L.pair) frame %= L.cap; let f = frame / L.step; f = loops ? ((f % frames) + frames) % frames : Math.max(0, Math.min(frames - 1, f)); const a = Math.floor(f), b = loops ? (a + 1) % frames : Math.min(frames - 1, a + 1), k = f - a; return [0, 1, 2, 3].map(i => { const A = sample(a, set, i), B = sample(b, set, i); if (A.on === 1 && B.on === 1) { const d = A.dir.map((v, j) => v + (B.dir[j] - v) * k), l = Math.hypot(...d) || 1; A.dir = d.map(v => v / l); A.hsv = A.hsv.map((v, j) => j ? v + (B.hsv[j] - v) * k : v); } return A; }); };
+  return L;
+}
+// One light sample lasts as many animation frames as the header says: checked against all 16 camera moves of XDolpic, where only that spacing keeps
+// the lights still relative to the terrain. A camera-move file lasts as long as its .omo (961, 1081 or 1200 frames there). The samples after that are padding.
+function parseLIGH2(u8) { // light2.bin (version 0): two directional lights, each a direction and a hue, saturation, value
+  const r = new R(u8); r.p = 8; const n = r.u32(), out = []; for (let i = 0; i < n * 2 && r.p + 24 <= u8.length; i++) out.push({ on: 1, dir: r.f(3), hsv: r.f(3) }); return out;
+}
+// Which of several files goes with an animation: "lightCam1_2.bin" and "..._Cam1_2.mta" with "..._Cam1_2.omo"
+const animTag = n => n.replace(/\.\w+$/, '').replace(/^light_?/i, '').toLowerCase();
+function bestMatch(name, list) { const a = animTag(name); let best = -1, bs = 0; list.forEach((n, i) => { const b = animTag(n), s = a === b ? 1e3 : b && a.endsWith('_' + b) ? b.length : (() => { let k = 0; while (k < Math.min(a.length, b.length) && a[a.length - 1 - k] === b[b.length - 1 - k]) k++; return k >= 3 && /[_]/.test(a.slice(-k - 1)) ? k * .5 : 0; })(); if (s > bs) { bs = s; best = i; } }); return best; }
+// ---------------------------------------------------------------- texture names
+// A .nut has no names. Each texture only has the number in its GIDX block, and in a stage that is 0x20000000 plus a running index, not a hash of a name. These names are made from what the model does with a texture: <object or model>_<use>_<index>.
+const FIXED_TEX = { 0x10101000: 'StageMapLow', 0x10102000: 'StageMapHigh', 0x10040000: 'PunchOut', 0x10040001: 'PokemonStadium', 0x10080000: 'DummyRamp', 0x10100000: 'ShadowMap' }, // shared by the game, as Smash Forge names them
+  TEX_USE = { diffuse: 'col', blend: 'col2', layer2: 'col2', layer3: 'col3', diffuse2: 'col2', diffuse3: 'col3', normal: 'nrm', cube: 'env', stage: 'env', sphere: 'env', ramp: 'ramp', dummyramp: 'ramp', ao: 'ao' };
+const texKey = t => { if (t.key) return t.key; let c = -1; const d = t.faces[0]; if (!d) return ''; for (let i = 0; i < d.length; i++) { c ^= d[i]; for (let k = 0; k < 8; k++) c = c >>> 1 ^ (c & 1 ? 0xEDB88320 : 0); } return t.key = hex((c ^ -1) >>> 0) + '_' + t.w + 'x' + t.h; };
+function textureNames(nud, model, tex = new Map(), mta = null) {
+  const ids = [...tex.keys()], known = (G.S4N || (typeof require !== 'undefined' ? require('./names.js') : {})).TEXTURES || {};
+  const tidy = s => String(s || '').replace(/_O_.*$/, '').replace(/[^\w-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 40), own = tidy(model).replace(/^(dyr|stc|dys)_/i, '').replace(/_set$/i, '') || 'model', use = new Map(), out = new Map(), plain = /(^|_)(trans(?![a-z])|compress|group\d*$|null|polySurface|pCube|pPlane|pCylinder|A__|root)/;
+  for (const g of nud.meshes) for (const p of g.polys) p.materials.forEach(m => m.textures.forEach((t, i) => { if (!use.has(t.id)) use.set(t.id, { o: new Set(), r: {} }); const u = use.get(t.id), r = TEX_USE[m.roles[i]] || 'tex'; u.o.add(tidy(g.name)); u.r[r] = (u.r[r] || 0) + (m.helper ? .01 : 1); }));
+  const swaps = new Set(); if (mta) for (const x of mta.mats) if (x.pat) for (let f = 0; f < mta.frames; f++) swaps.add(mtaPat(x.pat, f));
+  for (const id of new Set([...use.keys(), ...swaps, ...ids])) { if (FIXED_TEX[id]) { out.set(id, FIXED_TEX[id]); continue; } const seen = tex.get(id) && known[texKey(tex.get(id))]; if (seen) { out.set(id, seen); continue; } const u = use.get(id), o = u && u.o.size === 1 ? [...u.o][0].replace(/^(dyr|stc|dys)_/i, '') : '', base = o.length > 2 && !plain.test([...u.o][0]) && !own.toLowerCase().endsWith(o.toLowerCase()) ? o : own, r = u ? Object.entries(u.r).sort((a, b) => b[1] - a[1])[0][0] : swaps.has(id) ? 'col' : 'tex'; out.set(id, `${base}_${r}_${id >>> 24 === 0x20 ? (id & 0xFFFFFF).toString(16).toUpperCase().padStart(2, '0') : hex(id)}`); }
+  return out;
+}
+// ---------------------------------------------------------------- param .bin
+function parseParam(u8) {
+  const r = new R(u8), T = { 1: 'u8', 2: 's8', 3: 'u16', 4: 's16', 5: 'u32', 6: 's32', 7: 'f32', 8: 'string' }, groups = []; let cur = null; r.p = 8;
+  if (r.v.getUint32(0) !== 0xFFFF0000) throw Error('Not a param file');
+  while (r.p < u8.length) {
+    const t = r.u8(), at = r.p;
+    if (t === 0x20) { cur = { entries: r.u32(), values: [] }; groups.push(cur); continue; }
+    let v; if (t === 1) v = r.u8(); else if (t === 2) v = r.v.getInt8(r.p++); else if (t === 3) v = r.u16(); else if (t === 4) v = r.s16(); else if (t === 5) v = r.u32(); else if (t === 6) v = r.s32(); else if (t === 7) v = r.f32(); else if (t === 8) { const n = r.u32(); v = r.str(r.p, n); r.p += n; } else throw Error('Unknown param type 0x' + t.toString(16));
+    if (!cur) { cur = { entries: 0, values: [] }; groups.push(cur); } cur.values.push({ t: T[t], v, at });
+  }
+  for (const g of groups) g.stride = g.entries ? g.values.length / g.entries : g.values.length;
+  return groups;
+}
+function lightDirFromEuler(rx, ry, rz) { // same convention light.bin bakes: returned vector points TOWARD the light
+  const d = Math.PI / 180, [a, b, c] = [rx * d, ry * d, rz * d]; let x = 0, y = -Math.sin(a), z = Math.cos(a);
+  [x, z] = [x * Math.cos(b) + z * Math.sin(b), -x * Math.sin(b) + z * Math.cos(b)]; [x, y] = [x * Math.cos(c) - y * Math.sin(c), x * Math.sin(c) + y * Math.cos(c)]; return [x, y, z];
+}
+function lightSet(groups) {
+  const g = i => groups[i].values.map(x => x.v), s = g(0), L = g(1), F = g(2), sg = v => v > 0x7FFFFFFF ? v - 2 ** 32 : v;
+  return { useParam: s[0], fresnel: { on: s[7], sky: s.slice(8, 11), ground: s.slice(11, 14), skyAngle: s[14], groundAngle: s[15] }, diffuse: s.slice(29, 32), ambient: s.slice(33, 36), sets: Array.from({ length: groups[1].entries / 4 }, (_, i) => [0, 1, 2, 3].map(k => { const v = L.slice((i * 4 + k) * 8, (i * 4 + k) * 8 + 8); return { on: sg(v[1]), hsv: v.slice(2, 5), rot: v.slice(5, 8), dir: lightDirFromEuler(...v.slice(5, 8)).map(x => -x) }; })), fog: Array.from({ length: groups[2].entries }, (_, i) => F.slice(i * 3, i * 3 + 3)) };
+}
+
+// ---------------------------------------------------------------- XMB
+function parseXMB(u8) {
+  const r = new R(u8); r.p = 4; const [nn, nv, np, nm, so, no, po, mo, st, vt] = Array.from({ length: 10 }, () => r.u32());
+  const nodes = [], S = o => r.str(st + o);
+  for (let i = 0; i < nn; i++) { r.p = no + i * 16; const name = S(r.u32()), pc = r.u16(), cc = r.u16(), fp = r.u16(), unk = r.u16(), parent = r.s16(), mapped = r.s16(), props = []; for (let k = 0; k < pc; k++) { r.p = po + (fp + k) * 8; const a = r.u32(), b = r.u32(); props.push([S(a), r.str(vt + b)]); } nodes.push({ name, props, parent, children: cc, mapped, unk }); }
+  return nodes;
+}
+
+// ---------------------------------------------------------------- LVD
+function parseLVD(u8) {
+  const r = new R(u8); r.p = 11; const L = { collisions: [], spawns: [], respawns: [], camera: [], blast: [], damage: [], items: [], shapes: [], points: [], counts: [] };
+  const base = () => { r.p += 13; const o = { name: r.str(r.p, 0x38) }; r.p += 0x39; o.sub = r.str(r.p, 0x40); r.p += 0x41; o.start = r.f(3); o.useStart = r.u8(); r.p++; o.unk1 = r.s32(); r.p++; o.unk2 = r.f(3); o.unk3 = r.s32(); r.p++; o.bone = r.str(r.p, 0x40); r.p += 0x40; return o; };
+  const shape = () => { r.p++; const s = { type: r.u32(), v: r.f(4), pts: [] }; r.p += 2; for (let n = r.u32(); n--;) { r.p++; s.pts.push(r.f(2)); } return s; };
+  const sec = (list, fn) => { r.p; const n = r.u32(); L.counts.push(n); for (let i = 0; i < n; i++) { const o = base(); fn(o); list.push(o); } r.p++; };
+  const vecs = () => { r.p++; const a = []; for (let n = r.u32(); n--;) { r.p++; a.push(r.f(2)); } return a; };
+  sec(L.collisions, o => { o.flags = [r.u8(), r.u8(), r.u8(), r.u8()]; o.verts = vecs(); o.normals = vecs(); r.p++; o.cliffs = []; for (let n = r.u32(); n--;) { const c = base(); r.p++; c.pos = r.f(2); c.angle = r.f32(); c.line = r.s32(); o.cliffs.push(c); } r.p++; o.mats = []; for (let n = r.u32(); n--;) { r.p++; const m = u8.slice(r.p, r.p + 12); r.p += 12; o.mats.push({ type: m[3], flags: m[10] }); } });
+  const pt = o => { r.p++; o.pos = r.f(2); }, bd = o => { r.p++; [o.left, o.right, o.top, o.bottom] = r.f(4); };
+  sec(L.spawns, pt); sec(L.respawns, pt); sec(L.camera, bd); sec(L.blast, bd);
+  try { for (let i = 6; i < 12; i++) { const n = r.u32(); L.counts.push(n); if (n) return L; r.p++; }
+    sec(L.damage, o => { r.p++; o.type = r.u32(); o.v = r.f(7); r.p += 5; });
+    sec(L.items, o => { r.p++; o.id = r.u32(); r.p += 2; o.sections = []; for (let n = r.u32(); n--;) { r.p++; o.sections.push(shape()); } });
+    sec(L.shapes, o => { r.p++; o.id = r.u32(); o.shape = shape(); });
+    sec(L.points, o => { r.p++; o.id = r.u32(); r.p++; o.type = r.u32(); o.pos = r.f(3); r.p += 16; }); L.end = r.p;
+  } catch (e) { L.error = String(e); }
+  return L;
+}
+const COLL_MAT = ['Basic', 'Rock', 'Grass', 'Soil', 'Wood', 'Iron', 'Heavy metal', 'Carpet', 'Alien', 'Creature', 'Shallow water', 'Soft', 'Slippery', 'Snow', 'Ice', 'Game & Watch', 'Oil', 'Cardboard', 'Spikes', 'Hazard 2', 'Hazard 3', 'Electroplankton', 'Cloud', 'Subspace', 'Brick', 'Unknown 19', '8-bit', 'Grate', 'Sand', 'Home-run', 'Water', 'Hurt', 'Unknown 20'];
+
+// ---------------------------------------------------------------- maths (column-major 4x4)
+const M = {
+  id: () => [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+  mul(a, b) { const o = new Array(16); for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) o[c * 4 + r] = a[r] * b[c * 4] + a[4 + r] * b[c * 4 + 1] + a[8 + r] * b[c * 4 + 2] + a[12 + r] * b[c * 4 + 3]; return o; },
+  trs(t, q, s) { const [x, y, z, w] = q; return [(1 - 2 * (y * y + z * z)) * s[0], 2 * (x * y + z * w) * s[0], 2 * (x * z - y * w) * s[0], 0, 2 * (x * y - z * w) * s[1], (1 - 2 * (x * x + z * z)) * s[1], 2 * (y * z + x * w) * s[1], 0, 2 * (x * z + y * w) * s[2], 2 * (y * z - x * w) * s[2], (1 - 2 * (x * x + y * y)) * s[2], 0, t[0], t[1], t[2], 1]; },
+  inv(m) { const a = m, d = [a[0], a[1], a[2], a[4], a[5], a[6], a[8], a[9], a[10]], det = d[0] * (d[4] * d[8] - d[5] * d[7]) - d[3] * (d[1] * d[8] - d[2] * d[7]) + d[6] * (d[1] * d[5] - d[2] * d[4]), k = 1 / det;
+    const i = [(d[4] * d[8] - d[5] * d[7]) * k, (d[2] * d[7] - d[1] * d[8]) * k, (d[1] * d[5] - d[2] * d[4]) * k, (d[5] * d[6] - d[3] * d[8]) * k, (d[0] * d[8] - d[2] * d[6]) * k, (d[2] * d[3] - d[0] * d[5]) * k, (d[3] * d[7] - d[4] * d[6]) * k, (d[1] * d[6] - d[0] * d[7]) * k, (d[0] * d[4] - d[1] * d[3]) * k];
+    const [x, y, z] = [a[12], a[13], a[14]]; return [i[0], i[1], i[2], 0, i[3], i[4], i[5], 0, i[6], i[7], i[8], 0, -(i[0] * x + i[3] * y + i[6] * z), -(i[1] * x + i[4] * y + i[7] * z), -(i[2] * x + i[5] * y + i[8] * z), 1]; },
+  pt: (m, v) => [m[0] * v[0] + m[4] * v[1] + m[8] * v[2] + m[12], m[1] * v[0] + m[5] * v[1] + m[9] * v[2] + m[13], m[2] * v[0] + m[6] * v[1] + m[10] * v[2] + m[14]],
+  dir: (m, v) => [m[0] * v[0] + m[4] * v[1] + m[8] * v[2], m[1] * v[0] + m[5] * v[1] + m[9] * v[2], m[2] * v[0] + m[6] * v[1] + m[10] * v[2]],
+};
+function qmul(a, b) { return [a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1], a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0], a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3], a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2]]; }
+function eulerQ(e) { const h = (v, i) => { const q = [0, 0, 0, Math.cos(v / 2)]; q[i] = Math.sin(v / 2); return q; }; return qmul(qmul(h(e[2], 2), h(e[1], 1)), h(e[0], 0)); } // Rz*Ry*Rx
+function quatE(q) { const [x, y, z, w] = q, s = 2 * (w * y - z * x); return Math.abs(s) > .99999 ? [Math.atan2(2 * (x * w - y * z), 1 - 2 * (x * x + z * z)) , Math.sign(s) * Math.PI / 2, 0] : [Math.atan2(2 * (w * x + y * z), 1 - 2 * (x * x + y * y)), Math.asin(s), Math.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z))]; }
+function worldMats(bones) { const o = []; const f = i => o[i] || (o[i] = bones[i].parent < 0 ? M.trs(bones[i].t, bones[i].q, bones[i].s) : M.mul(f(bones[i].parent), M.trs(bones[i].t, bones[i].q, bones[i].s))); bones.forEach((_, i) => f(i)); return o; }
+function hsv(h, s, v) { h = ((h % 360) + 360) % 360 / 60; const c = v * s, x = c * (1 - Math.abs(h % 2 - 1)), m = v - c, a = [[c, x, 0], [x, c, 0], [0, c, x], [0, x, c], [x, 0, c], [c, 0, x]][Math.floor(h)]; return a.map(k => k + m); }
+
+function detect(name, u8) {
+  const m = td.decode(u8.subarray(0, 4)), n = name.toLowerCase();
+  if (m === 'NDP3' || m === 'NDWD') return 'nud'; if (['NTWU', 'NTP3', 'NTWD'].includes(m)) return n.includes('cube') ? 'cube' : 'nut'; if (m === 'VBN ' || m === ' NBV') return 'vbn'; if (m === 'OMO ') return 'omo'; if (m === 'LIGH') return u8.length >= 8 && !u8[7] && !u8[6] ? 'light2' : 'light'; if (m === 'XMB ') return 'xmb'; if (m === 'MTA4') return 'mta';
+  if (td.decode(u8.subarray(6, 10)) === 'LVD1' || n.endsWith('.lvd')) return 'lvd'; if (u8[0] === 255 && u8[1] === 255 && !u8[2] && !u8[3]) return n.includes('light_set') ? 'lightset' : 'param'; return null;
+}
+const API = { R, parseNUD, parseNUT, decodeTex, parseVBN, parseOMO, poseAt, parseLIGH, parseLIGH2, bestMatch, parseMTA, mtaProp, mtaPat, textureNames, texKey, mtaVis, mtaFor, mtaMat, mtaHidden, mtaMeshes, matUV, matGain, layerUV, opaque, settle, diffuseColor, assignRoles, patchUV, writeNUD, parseParam, lightSet, lightDirFromEuler, parseXMB, parseLVD, detect, M, qmul, eulerQ, quatE, worldMats, hsv, hex, LIGHT_SETS, COLL_MAT, DUMMY, half };
+if (typeof module !== 'undefined') module.exports = API; G.S4 = API;
+})(typeof globalThis !== 'undefined' ? globalThis : this);
