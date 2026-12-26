@@ -264,7 +264,7 @@ function decodeBlock(s, p, fmt, o, X, Y, w, h) {
 function parseVBN(u8) {
   const le = td.decode(u8.subarray(0, 4)) === ' NBV', r = new R(u8, le); r.p = 4; const v = [r.u16(), r.u16()], n = r.u32(), types = [r.u32(), r.u32(), r.u32(), r.u32()], bones = [];
   for (let i = 0; i < n; i++) { const name = r.str(r.p, 64); r.p += 64; const type = r.u32(), parent = r.s32(), hash = r.u32(); bones.push({ name, type, parent: parent < 0 || parent >= n ? -1 : parent, hash, index: i }); }
-  for (const b of bones) { b.t = r.f(3); b.r = r.f(3); b.s = r.f(3); b.q = eulerQ(b.r); }
+  for (const b of bones) { b.t = r.f(3); b.r = r.f(3); b.s = r.f(3); b.q = eulerQ(b.r); if (b.t.every(x => x === 1)) b.t = [0, 0, 0]; /* (1, 1, 1) is a placeholder: the animation always gives such a bone its real position, and without one the model would sit one unit off */ }
   const vbn = { version: v, types, bones }; vbn.rest = worldMats(bones); vbn.inv = vbn.rest.map(M.inv); return vbn;
 }
 

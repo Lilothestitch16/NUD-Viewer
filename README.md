@@ -40,6 +40,12 @@ The SRT0 length is chosen so that every scroll loops without a jump, which can r
 
 **Export > Use tristrips** turns strips on or off. The triangles and the way they face are the same either way.
 
+**Export > Force float data** is on by default: vertices, normals and UVs are all written as Float. Off, normals are 16-bit as in Brawl (vertices and UVs stay Float), but BrawlBox v0.77 damages 16-bit normals after a few saves.
+
+The vertex data is written so that BrawlBox can edit it: every position, normal and UV is listed once per object (v0.77 cuts the UV indices off otherwise), and no number has the byte pattern that 32-bit BrawlBox changes just by reading it (this moved about 1 vertex coordinate in 512 by up to 2 units). To move a mesh to another bone, use the Bones tab here, or the object's Single Bind in BrawlBox. The weight editor of BrawlBox v0.77 moves meshes when the new bone is not at the origin.
+
+**Export > Export mipmaps** is on by default. Off, every TEX0 has one level, only the full-size picture, and the materials use the `Linear` MinFilter instead of `Linear_Mipmap_Linear`. The textures take about a quarter less room, but shimmer when they are far away.
+
 - On, **Best (smallest)**: tries several strip layouts per polygon group and keeps the smallest.
 - On, **Basic**: one quick pass, as in versions up to 1.4.
 - Off: every triangle is written separately, in its original order. That can help see-through surfaces that overlap themselves.
@@ -87,11 +93,22 @@ Edits also go into every export format. Tangents are not recalculated, so normal
 
 - Click selects, Shift+click adds, **Box** (B) or Ctrl+drag selects an area, **Whole piece** (L) grows to everything connected.
 - **Move, Rotate, Scale** (G, R, T): drag the coloured handles, or type exact values. Ctrl snaps, Esc cancels.
+- **Bone**: hang the selected objects on another bone. They stay where they are in the frame that is shown.
 - **Duplicate** (Ctrl+D), **Delete** (Delete), **Merge** (Ctrl+J), **Separate pieces**, **Split off**, mirror, flip faces, smooth, join close points.
 - Undo with Ctrl+Z, redo with Ctrl+Y. **Save .nud** writes a new file with the changes; every export uses them too.
 
 One object holds one material, so merging keeps an object for each different material unless **Keep each material when merging** is off. Objects from different bones follow the bone of the first one; if any part is weighted, all parts become weighted and keep moving as before.
 An object can hold 65,535 points. Objects of two different models cannot be merged.
+
+## Editing bones
+
+In the **Bones** tab:
+
+- **Add bone**, **Remove**, and **Edit this bone**: name, parent, position, rotation, scale. **Keep meshes and child bones in place** decides whether what hangs on it moves along.
+- **Rig here** hangs a mesh on the bone. It doesn't move.
+- **Import bones...** reads the skeleton of a Brawl `.mdl0` or `.brres`, to replace this one or to add to it. `StgDolpic_transChikei` and `XDolpic_transChikei_O_OBJ_O_HIR` count as the same bone, and keep the Smash 4 animation. Meshes can go to the bone with their own name.
+- A bone that the `.omo` moves stops following it once you change its numbers. **Follow the animation** brings that back.
+- **Save .vbn** saves the skeleton. Every export uses the edited bones.
 A copy of a mesh that the `.mta` shows and hides follows the same track in the viewer and in `.brres`. A saved `.nud` only has the new name, which the `.mta` does not know.
 
 ## Material animation (.mta)

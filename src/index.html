@@ -77,10 +77,10 @@ canvas.plot{width:100%;height:110px;display:block;background:var(--soft);border-
 .p4{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;margin:2px 0 8px}.p4 input{width:100%;padding:3px 5px;min-height:34px}
 pre{background:var(--soft);border-radius:6px;padding:10px;overflow:auto;max-height:420px;font:13px/1.45 ui-monospace,Consolas,monospace;margin:8px 0}
 .fmt{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}.fmt label{border:1px solid var(--line);border-radius:6px;padding:9px;display:flex;gap:8px;align-items:center;min-height:44px;cursor:pointer}.fmt label:has(:checked){border-color:var(--coral);box-shadow:inset 0 0 0 1px var(--coral)}
-.opt{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,170px);gap:8px 12px;align-items:center;margin:14px 0}.opt select,.opt input{width:100%}.opt input[type=checkbox]{width:18px}
+.tri{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;min-width:0}.tri input{min-width:0}.imp{border:1px solid var(--line);border-radius:8px;padding:2px 12px 12px;margin:10px 0}.opt{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,170px);gap:8px 12px;align-items:center;margin:14px 0}.opt select,.opt input{width:100%}.opt input[type=checkbox]{width:18px}
 table{border-collapse:collapse;width:100%;font-size:13px;font-variant-numeric:tabular-nums}td,th{padding:3px 8px 3px 0;text-align:left;border-bottom:1px solid var(--line);white-space:nowrap}.scroll{overflow:auto;max-height:260px}
 @media(max-width:819px){html,body{height:auto}body{display:block;overflow:auto}main{height:min(64vh,560px)}aside{border:0;display:block}.panel{overflow:visible}nav{position:sticky;top:0;z-index:2}.time{grid-template-columns:auto minmax(0,1fr) auto;padding:8px 10px}.time .fr{grid-column:2}.time select{grid-column:3}.time #seek{grid-column:2/4}}
 </style>
 <aside><nav role="tablist" id="tabs"></nav><div class="panel" id="panel" role="tabpanel"></div></aside>
-<script src="names.js"></script><script src="formats.js"></script><script src="mesh.js"></script><script src="shadow.js"></script><script src="export.js"></script><script src="pmx.js"></script><script src="viewer.js"></script><script src="uv.js"></script><script src="edit.js"></script>
+<script src="names.js"></script><script src="formats.js"></script><script src="mesh.js"></script><script src="bones.js"></script><script src="shadow.js"></script><script src="export.js"></script><script src="pmx.js"></script><script src="viewer.js"></script><script src="uv.js"></script><script src="edit.js"></script>
 </body></html>
