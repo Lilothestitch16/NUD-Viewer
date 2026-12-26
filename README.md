@@ -100,6 +100,14 @@ Edits also go into every export format. Tangents are not recalculated, so normal
 One object holds one material, so merging keeps an object for each different material unless **Keep each material when merging** is off. Objects from different bones follow the bone of the first one; if any part is weighted, all parts become weighted and keep moving as before.
 An object can hold 65,535 points. Objects of two different models cannot be merged.
 
+## Textures alone (.nut to .brres)
+
+Open one or more `.nut` files, with or without a model. The **Textures** tab lists them (and so does **Export** when no model is open), and exports the ticked ones as `.brres` files that hold only TEX0 textures: one for each `.nut`, or all in one. In one file, a texture that several `.nut` files share is written once, and different textures of one name get a number. **Open more...** adds files, and × closes one. A `.nut` called `model.nut` is named after its folder.
+
+- BC1 pictures are kept as they are (CMPR). Smooth transparency becomes RGB5A3.
+- Cube maps become sphere maps (`_env`), and textures over 1024 pixels are halved until they fit, because the Wii can't read them otherwise.
+- With a model open, one loose `.nut` is also used on that model, as before. Two or more are only listed.
+
 ## Shadow parts
 
 Some meshes, such as `XDolpic_shadow_O_OBJ_O_HIR`, are only there to catch the fighters' shadows. The viewer shows the whole part, black and as strong as its vertex alpha; in the game only the shape of a fighter's shadow appears on it. **Lights > Shadow parts** hides them. To select one, use the Meshes tab: a click in the view picks the ground below it.

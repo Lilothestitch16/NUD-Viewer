@@ -243,6 +243,7 @@ function cmprBlock(px, w, h, X, Y, out, at) { // bounding-box DXT1 fit, 1-bit al
 }
 const rev2 = b => (b & 3) << 6 | (b & 12) << 2 | (b & 48) >> 2 | b >> 6;
 function encTex(t, face0) { // -> {fmt, levels, data, w, h}
+  if (!face0 && Math.max(t.w, t.h) > 1024) { let q = [S.decodeTex(t), t.w, t.h]; while (Math.max(q[1], q[2]) > 1024) q = boxHalf(...q); return encTex({ w: q[1], h: q[2], fmt: 'RGBA', faces: [q[0]] }, q[0]); } // the Wii reads 1024 x 1024 at most
   const px = face0 || S.decodeTex(t), { w, h } = t; let amin = 255, mid = 0; for (let i = 3; i < px.length; i += 4) { if (px[i] < amin) amin = px[i]; if (px[i] > 8 && px[i] < 247) mid++; }
   const dxt = !face0 && t.fmt === 'BC1', opaque = amin >= 247, cm = opaque || dxt || mid < w * h * .002, fmt = cm ? WII.CMPR : WII.RGB5A3, out = []; let lv = 0, cur = px, cw = w, ch = h;
   for (;;) {
@@ -266,6 +267,19 @@ function cubeToSphere(t, n = 64) { // view-space sphere map baked from the six c
 // Only the full-size picture of an encoded texture
 function oneLevel(e) { if (e.levels < 2) return e; const c = e.fmt === WII.CMPR ? 8 : 4, n = Math.ceil(e.w / c) * Math.ceil(e.h / c) * (e.fmt === WII.RGBA8 ? 64 : 32); return { ...e, levels: 1, data: e.data.subarray(0, n) }; }
 function tex0(name, e) { const r = new Res(), w = r.w; w.str('TEX0').u32(0x40 + e.data.length).u32(1).u32(0).u32(0x40); r.sref(name, 0); w.u32(0).u16(e.w).u16(e.h).u32(e.fmt).u32(e.levels).f32(0).f32(e.levels - 1).u32(0).zero(12).bytes(e.data); return r; }
+function pack(groups) { // [[folder, [[name, Res]]]] -> a .brres file
+  const R = new Res(), w = R.w, nf = groups.reduce((s, g) => s + g[1].length, 0); w.str('bres').u16(0xFEFF).u16(0).u32(0).u16(0x10).u16(nf + 1).str('root').u32(0); const md = R.dict(groups.map(g => g[0])), gd = groups.map((g, i) => { md.set(i, w.p); return R.dict(g[1].map(x => x[0])); }); w.at(0x14, w.p - 0x10);
+  const subs = []; groups.forEach((g, i) => g[1].forEach(([, f], k) => { w.align(32); const at = w.p; gd[i].set(k, at); w.bytes(f.w.done()); w.at(at + 12, -at); f.at = at; for (const [p, s, b] of f.fix) subs.push([p + at, s, b + at]); })); w.align(4);
+  const all = [...R.fix, ...subs], st = new Map(); [...new Set(all.map(x => x[1]))].sort().forEach(s => { const b = te.encode(s); w.u32(b.length); st.set(s, w.p); w.bytes(b).u8(0).align(4); }); for (const [p, s, b] of all) w.at(p, st.get(s) - b); w.align(0x80); w.at(8, w.p);
+  return w.done();
+}
+// Only textures: [{ name, t }] -> a .brres. Two different textures of one name get a number, the same one twice is written once
+function texBrres(list, o = {}) {
+  const texs = new Map(), stats = { written: 0, same: 0, cubes: 0, shrunk: 0, skipped: [] }, eq = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
+  for (const { name, t } of list) { if (!t.faces.length || !t.w || !t.h) { stats.skipped.push(name); continue; } let e; try { if (t.cube && t.faces.length === 6) { e = (c => encTex(c, c.px))(cubeToSphere(t, Math.min(256, Math.max(64, t.w)))); } else e = encTex(t); } catch (x) { stats.skipped.push(name); continue; }
+    const small = e.w !== t.w && !t.cube; if (o.mips === false) e = oneLevel(e); const base = safe(t.cube && !/_env(_|$)/.test(name) ? name + '_env' : name) || 'tex'; let n = base, k = 2; while (texs.has(n) && !(texs.get(n).w === e.w && texs.get(n).fmt === e.fmt && eq(texs.get(n).data, e.data))) n = base + '_' + k++; if (texs.has(n)) { stats.same++; continue; } texs.set(n, e); stats.written++; if (small) stats.shrunk++; if (t.cube) stats.cubes++; }
+  if (!texs.size) throw Error('No texture here can be converted.'); return { data: pack([['Textures(NW4R)', [...texs].map(([n, e]) => [n, tex0(n, e)]).sort((a, b) => a[0] < b[0] ? -1 : 1)]]), names: [...texs.keys()], stats };
+}
 
 // TEV programs. Each stage: colour a,b,c,d + scale, alpha a,b,c,d, texture map, konst selectors.
 const CC = { PREV: 0, APREV: 1, C0: 2, A0: 3, C2: 6, TEXC: 8, TEXA: 9, RASC: 10, RASA: 11, ONE: 12, HALF: 13, KONST: 14, ZERO: 15 }, CA = { APREV: 0, A0: 1, TEXA: 4, RASA: 5, KONST: 6, ZERO: 7 };
@@ -560,11 +574,8 @@ function brres(sc, o = {}) {
   sc.mtas.forEach(({ name: n, mta }, a) => { const c = clr0(sc, n, mta), p = pat0(sc, n, texs, mta), q = scrolls(sc.mats, mta), v = vis0(sc, n, mta, a); if (c) G.clr.push([n, c]); if (p) G.pat.push([n, p]); if (q) G.srt.push([n, srt0(sc, q, n)]); if (v) G.vis.push([n, v]); });
   if (!sc.mtas.length) { const q = scrolls(sc.mats, null); if (q) G.srt.push([name, srt0(sc, q, name)]); }
   const groups = [['3DModels(NW4R)', [[name, m]]], ['Textures(NW4R)', [...texs].sort((a, b) => a[0] < b[0] ? -1 : 1)], ['AnmChr(NW4R)', G.chr], ['AnmClr(NW4R)', G.clr], ['AnmTexPat(NW4R)', G.pat], ['AnmTexSrt(NW4R)', G.srt], ['AnmVis(NW4R)', G.vis], ['AnmScn(NW4R)', sc.scns || (sc.scn0 ? [[name, sc.scn0]] : [])]].filter(g => g[1].length || g[0][0] === '3');
-  const R = new Res(), w = R.w, nf = groups.reduce((s, g) => s + g[1].length, 0); w.str('bres').u16(0xFEFF).u16(0).u32(0).u16(0x10).u16(nf + 1).str('root').u32(0); const md = R.dict(groups.map(g => g[0])), gd = groups.map((g, i) => { md.set(i, w.p); return R.dict(g[1].map(x => x[0])); }); w.at(0x14, w.p - 0x10);
-  const subs = []; groups.forEach((g, i) => g[1].forEach(([, f], k) => { w.align(32); const at = w.p; gd[i].set(k, at); w.bytes(f.w.done()); w.at(at + 12, -at); f.at = at; for (const [p, s, b] of f.fix) subs.push([p + at, s, b + at]); })); w.align(4);
-  const all = [...R.fix, ...subs], st = new Map(); [...new Set(all.map(x => x[1]))].sort().forEach(s => { const b = te.encode(s); w.u32(b.length); st.set(s, w.p); w.bytes(b).u8(0).align(4); }); for (const [p, s, b] of all) w.at(p, st.get(s) - b); w.align(0x80); w.at(8, w.p);
-  const data = w.done(), shaders = m.shaders.map(s => ({ name: s.mat.name, code: decompileTEV(data, m.at + s.off, s.mat) })); return { data, shaders, stats, geo: m.geo, grid: m.grid };
+  const data = pack(groups), shaders = m.shaders.map(s => ({ name: s.mat.name, code: decompileTEV(data, m.at + s.off, s.mat) })); return { data, shaders, stats, geo: m.geo, grid: m.grid };
 }
-const API = { W, png, zip, crc, buildScene, sampleAnim, animOf, bakeAnim, keepOnes, pngFiles, gltf, fbx, dae, smd, smdAnim, brres, scn0, scn0Source, rawFile, decompileTEV, linearKeys, lightAt, texName, useNames, cubeToSphere, encTex, strips, stripsBest };
+const API = { W, png, zip, crc, buildScene, sampleAnim, animOf, bakeAnim, keepOnes, pngFiles, gltf, fbx, dae, smd, smdAnim, brres, scn0, scn0Source, rawFile, decompileTEV, linearKeys, lightAt, texName, useNames, cubeToSphere, encTex, texBrres, strips, stripsBest };
 if (typeof module !== 'undefined') module.exports = API; G.S4X = API;
 })(typeof globalThis !== 'undefined' ? globalThis : this);
