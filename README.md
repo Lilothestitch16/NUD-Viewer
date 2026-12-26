@@ -33,7 +33,7 @@ Each export goes into its own new folder, so nothing is overwritten.
 | `NU_normalSamplerAUV` | texture matrix of the normal map; scrolling goes into the same SRT0 |
 | Normal map | `tex_..._ind` (IA8) when it only bends textures, `tex_..._nrm` (RGBA8) when it also lights the surface |
 
-On lit materials an extra UV set, read through the small `bump_ramp` texture, stores how the light changes across the surface, and the TEV combines it with the normal map.
+On lit materials a second vertex colour (`..._col2`) stores how the light changes across the surface, and the TEV combines it with the normal map. Light Channel 1 passes that colour through on these materials. No extra texture is added.
 The SRT0 length is chosen so that every scroll loops without a jump, which can round a speed very slightly.
 
 ## Triangle strips in .brres
