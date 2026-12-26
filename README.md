@@ -100,6 +100,10 @@ Edits also go into every export format. Tangents are not recalculated, so normal
 One object holds one material, so merging keeps an object for each different material unless **Keep each material when merging** is off. Objects from different bones follow the bone of the first one; if any part is weighted, all parts become weighted and keep moving as before.
 An object can hold 65,535 points. Objects of two different models cannot be merged.
 
+## Shadow parts
+
+Some meshes, such as `XDolpic_shadow_O_OBJ_O_HIR`, are only there to catch the fighters' shadows. The viewer shows the whole part, black and as strong as its vertex alpha; in the game only the shape of a fighter's shadow appears on it. **Lights > Shadow parts** hides them. To select one, use the Meshes tab: a click in the view picks the ground below it.
+
 ## Editing bones
 
 In the **Bones** tab:
@@ -191,7 +195,7 @@ Without MME the model shows in MMD with its first texture only.
 - The switches at the top of `model.fx` choose between the stage's lights and MMD's light, and turn fog and shadows from other models on or off.
 - Lights, fog and `.mta` values are those of the exported frame. Moving textures keep moving on their own.
 - MMD plays 30 frames per second, so every second `.omo` frame is used. MMD bones cannot scale, so scaling in an `.omo` is left out.
-- Shadow and helper meshes are left out unless they are turned on under Lights. MMD has no use for them.
+- Shadow and placeholder meshes are left out unless **Placeholder meshes** is on under Lights. MMD has no use for them.
 
 **Bake animation** writes position, rotation and scale for every bone on every frame, in every format. Nothing is left to the rest pose or to interpolation, but files are much larger. In a CHR0, a value that never changes is stored once, as fixed.
 
