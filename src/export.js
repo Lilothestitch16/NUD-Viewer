@@ -1,7 +1,7 @@
 // Exporters: SCN0, glTF/GLB, FBX 7.4 binary, COLLADA, Valve SMD, Wii BRRES (MDL0 v9 + TEX0 v1 + CHR0 v4).
 (function (G) {
 'use strict';
-const S = G.S4 || require('./formats.js'), SH = G.S4SH || require('./shadow.js'), M = S.M, te = new TextEncoder(), D = 180 / Math.PI;
+const S = G.S4 || require('./formats.js'), SH = G.S4SH || require('./shadow.js'), KY = G.S4K || require('./keys.js'), M = S.M, te = new TextEncoder(), D = 180 / Math.PI;
 const idT = [0, 0, 0], idQ = [0, 0, 0, 1], idS = [1, 1, 1], n6 = x => +x.toFixed(6) || 0;
 let names = new Map(); const useNames = m => { names = m || new Map(); }, texName = id => names.get(id) || 'tex_' + S.hex(id), tag = (id, t) => { const n = texName(id); return new RegExp('_' + t + '(_|$)').test(n) ? n : n + '_' + t; }, safe = s => s.replace(/[^\w.-]/g, '_');
 
@@ -56,14 +56,14 @@ function buildScene(st, o = {}) {
   st = rooted(st);
   const { nud, vbn, omo, tex } = st, frame = o.frame || 0, scale = o.scale || 1;
   const lights = o.lights || [], bones = vbn ? vbn.bones : [{ name: 'root', index: 0, parent: -1, hash: 0, t: idT, q: idQ, s: idS }];
-  let pose = vbn ? S.poseAt(vbn, omo, frame) : [{ parent: -1, t: idT, q: idQ, s: idS }]; const world1 = S.worldMats(pose);
+  let pose = vbn ? S.poseAt(vbn, o.tpose ? null : omo, frame) : [{ parent: -1, t: idT, q: idQ, s: idS }]; const world1 = S.worldMats(pose);
   pose = pose.map(p => ({ ...p, t: p.t.map(x => x * scale) })); const world = S.worldMats(pose);
   const mats = [], mk = new Map(), meshes = [], used = new Map();
   nud.meshes.forEach((m, mi) => m.polys.forEach((p, pi) => {
     if (o.visible && !o.visible(mi, pi)) return; let src = p.materials[0]; const shadow = !!(src && o.shadows && src.helper && src.dst === 4); if (!src || src.helper && !o.helpers && !shadow) return;
     if (src.textures[0]) S.settle(p, tex.get(src.textures[0].id)); const key = shadow ? 'shadow' + src.cull : matKey(src) + src.zWrite; let k = mk.get(key);
     if (k === undefined) { k = mats.length; mk.set(key, k); const live = (o.keepMats ? st.mtas || (st.mta ? [{ name: 'model', mta: st.mta }] : []) : [{ mta: st.mta }]).flatMap(x => S.mtaFor(x.mta, src)), at = live.length && !o.keepMats ? S.mtaMat(st.mta, src, o.mtaFrame || 0) : null; if (at) src = { ...src, params: { ...src.params, ...at.params }, textures: at.tex !== null && tex.get(at.tex) ? src.textures.map((t, i) => src.roles[i] === 'diffuse' ? { ...t, id: at.tex } : t) : src.textures }; const slot = r => { const i = src.roles.indexOf(r); return i < 0 ? null : src.textures[i]; }; const d = shadow ? null : slot('diffuse') || src.textures[0];
-      let nm = 'mat_' + S.hex(src.flags) + '_' + (d ? S.hex(d.id).slice(-2) : 'none'); const c = used.get(nm) || 0; used.set(nm, c + 1); if (c) nm += '_' + c; if (shadow) { const q = (used.get('MShadow') || 0) + 1; used.set('MShadow', q); nm = 'MShadow' + q; }
+      const real = o.matNames && o.matNames !== 'id' ? S.matName(src) : null; let nm = real ? safe(o.matNames === 'short' ? S.matShort(real) : real) : 'mat_' + S.hex(src.flags) + '_' + (d ? S.hex(d.id).slice(-2) : 'none'); { const b = nm; let c = 0; while (used.has(nm)) nm = b + '_' + ++c; if (!shadow) used.set(nm, 1); } if (shadow) { const q = (used.get('MShadow') || 0) + 1; used.set('MShadow', q); nm = 'MShadow' + q; }
       mats.push({ name: nm, src, shadow, diffuse: d, blend2: slot('blend') || slot('diffuse2') || slot('layer2'), lay: slot('layer2') ? S.opaque(tex.get(slot('diffuse').id) || { opaque: true }) ? 2 : 1 : src.times ? 3 : 0, live, cube: slot('cube'), normal: slot('normal'), refl: REF(src) }); }
     const n = p.nv, dc = S.diffuseColor(src), skinned = p.skinned && vbn, bone = skinned ? -1 : m.bone >= 0 && m.bone < bones.length ? m.bone : 0;
     const pos = new Float32Array(n * 3), nrm = new Float32Array(n * 3), col = new Float32Array(n * 4), light = new Float32Array(n * 4), Wn = bone >= 0 ? world1[bone] : null;
@@ -299,10 +299,10 @@ function tevSetup(sc, m, meshes) { // picks konstants, scales and which stages a
   const S1 = pow2(Math.max(...dc.slice(0, 3))); let half = Math.max(.25, Math.min(2, 2 ** Math.ceil(Math.log2(Math.max(peak, 1e-6)) - 1e-6))); while (S1 * half < 1) half *= 2; while (S1 * half > 16) half /= 2;
   let over = 0, count = 0; for (const q of meshes) for (let i = 0; i < q.light.length; i += 4) { count++; if (Math.max(q.light[i] * dc[0], q.light[i + 1] * dc[1], q.light[i + 2] * dc[2]) > 2.02) over++; }
   const T = S1 * half, s1 = T > 8 || over > count * .02 ? 4 : Math.min(2, T), /* values between stages stop at 1, so bright materials get their scale after the texture */ gs = g ? pow2(gMax) : 1, str = Math.max(0, Math.min(2, np[0])), bs = str > 1 ? 2 : 1, b8 = v => Math.max(0, Math.min(255, Math.round(v * 255)));
-  Object.assign(m, { vtxRange: half, lightScale: T / s1, texScale: s1, gain: !!g, gainScale: Math.min(4, gs), strength: str, bumpRange: bs, bend: np[0] * np[2] || 0 }); const rf = b8(m.refl * .4), gk = m.gainScale;
+  Object.assign(m, { vtxRange: half, lightScale: T / s1, texScale: s1, gain: !!g, gainScale: Math.min(4, gs), strength: str, bumpRange: bs, bend: np[0] * np[2] || 0 }); const rs = S.reflStrength(m.src), rf = b8(m.refl * rs), gk = m.gainScale;
   m.k = [[rf, rf, rf, 255], [...dc.slice(0, 3).map(v => b8(v / S1)), 255], (g || [1, 1, 1, 1]).map(v => b8(v / gk)), [b8(str / bs), 0, 0, 255]];
   m.mul = [2, 4].includes(sc.multiply) ? sc.multiply : 0; // export option: every shader ends with the TEV scale x2 or x4
-  m.kNote = [m.cube ? `reflection amount (NU_reflectionParams.x = ${n6(m.refl)} * 0.4${m.refl > 2.5 ? ', capped at 1' : ''})` : 'unused', `NU_diffuseColor (${dc.slice(0, 3).map(n6).join(', ')}) / ${S1}`, g ? `NU_finalColorGain (${g.map(n6).join(', ')}) / ${gk}` : 'unused', m.normal ? `NU_normalParams.x (${n6(np[0])}${np[0] > 2 ? ', capped at 2' : ''}) / ${bs}, bump strength` : 'unused'];
+  m.kNote = [m.cube ? `reflection amount (NU_reflectionParams.x = ${n6(m.refl)} * ${rs}${m.refl * rs > 1 ? ', capped at 1' : ''})` : 'unused', `NU_diffuseColor (${dc.slice(0, 3).map(n6).join(', ')}) / ${S1}`, g ? `NU_finalColorGain (${g.map(n6).join(', ')}) / ${gk}` : 'unused', m.normal ? `NU_normalParams.x (${n6(np[0])}${np[0] > 2 ? ', capped at 2' : ''}) / ${bs}, bump strength` : 'unused'];
 }
 function tevFor(m) { // material -> list of TEV stages. dst: 0 prev, 1 c0, 2 c1
   if (m.shadow) return [{ tex: 0, c: [CC.ZERO, CC.ZERO, CC.ZERO, CC.ZERO], cs: 0, a: [CA.ZERO, CA.TEXA, CA.RASA, CA.ZERO], as: 0, k: 0, ka: 0, ras: 1, note: 'black, as strong as the fighters\' shadow (TShadow1) times the vertex alpha' }];
@@ -512,12 +512,14 @@ function normalTex(t, kind) { // normal map as data the TEV can use. 1: IA8 for 
     levels.push(d); if (Math.min(w, h) <= 8 || levels.length >= 8) break; const W2 = w >> 1, H2 = h >> 1, o = new Uint8Array(W2 * H2 * 4); for (let y = 0; y < H2; y++) for (let x = 0; x < W2; x++) for (let c = 0; c < 4; c++) o[(y * W2 + x) * 4 + c] = (px[(y * 2 * w + x * 2) * 4 + c] + px[(y * 2 * w + x * 2 + 1) * 4 + c] + px[((y * 2 + 1) * w + x * 2) * 4 + c] + px[((y * 2 + 1) * w + x * 2 + 1) * 4 + c] + 2) >> 2; px = o; w = W2; h = H2; }
   const data = new Uint8Array(levels.reduce((s, d) => s + d.length, 0)); let p = 0; for (const d of levels) { data.set(d, p); p += d.length; } return { fmt: kind === 2 ? WII.RGBA8 : WII.IA8, levels: levels.length, data, w: t.w, h: t.h };
 }
-function chr0(sc, name, A = sc.anim) {
+function chr0(sc, name, A = sc.anim, rep = null) {
+  const o = sc.keys, P = o && (o.reduce || o.pack) ? KY.tidy(sc, A, o) : null; if (P) { A = { ...A, tracks: P.tracks }; if (rep) rep.push(P); }
   const r = new Res(), w = r.w; w.str('CHR0').u32(0).u32(4).u32(0).u32(0x28); r.sref(name, 0); w.u32(0).u16(A.total).u16(A.tracks.length).u32(+!!sc.loop).u32(0); const nm = A.tracks.map(t => sc.bones[t.bone].name), d = r.dict(nm);
   A.tracks.forEach((t, i) => { w.align(4); const at = w.p; d.set(i, at); r.sref(nm[i], at); const cp = w.p; w.u32(0); let code = 0x3FE07F & ~2, late = [];
-    const tk = (v, fixBit, iso) => { code &= ~iso; for (let c = 0; c < 3; c++) { const a = v.map(x => x[c]), mn = Math.min(...a), mx = Math.max(...a); if (mx - mn < 1e-5) { w.f32(a[0]); } else { code &= ~(1 << (fixBit + c)); late.push([w.p, a]); w.u32(0); } } };
-    if (t.S) { code &= ~8; code |= 1 << 22 | 3 << 25; tk(t.S, 13, 1 << 4); } if (t.E || t.T) code &= ~4; if (t.E) { code |= 1 << 23 | 3 << 27; tk(t.E, 16, 1 << 5); } if (t.T) { code |= 1 << 24 | 3 << 30; tk(t.T, 19, 1 << 6); } if (!t.E) code |= 1 << 8; if (!t.T) code |= 1 << 9; /* not animated: keep the bone's own */ w.at(cp, code);
-    for (const [p, a] of late) { w.at(p, w.p - at); const n = a.length, F = A.frames; w.u16(n).u16(0).f32(1 / (F[n - 1] - F[0])); for (let k = 0; k < n; k++) { const x = Math.max(0, k - 1), y = Math.min(n - 1, k + 1); w.f32(F[k]).f32(a[k]).f32((a[y] - a[x]) / (F[y] - F[x])); } } });
+    const tk = (v, fixBit, iso) => { code &= ~iso; if (v.ax) { v.ax.forEach((x, c) => { if (x.c !== undefined) w.f32(x.c); else { code &= ~(1 << (fixBit + c)); late.push([w.p, x, v.fmt]); w.u32(0); } }); return; } for (let c = 0; c < 3; c++) { const a = v.map(x => x[c]), mn = Math.min(...a), mx = Math.max(...a); if (mx - mn < 1e-5) { w.f32(a[0]); } else { code &= ~(1 << (fixBit + c)); late.push([w.p, a]); w.u32(0); } } };
+    if (t.S) { code &= ~8; code |= 1 << 22 | (t.S.fmt || 3) << 25; tk(t.S, 13, 1 << 4); } if (t.E || t.T) code &= ~4; if (t.E) { code |= 1 << 23 | (t.E.fmt || 3) << 27; tk(t.E, 16, 1 << 5); } if (t.T) { code |= 1 << 24 | (t.T.fmt || 3) << 30; tk(t.T, 19, 1 << 6); } if (!t.E) code |= 1 << 8; if (!t.T) code |= 1 << 9; /* not animated: keep the bone's own */ w.at(cp, code);
+    for (const [p, x, fmt] of late) if (fmt) { w.align(4); w.at(p, w.p - at); const n = x.f.length; w.u16(n).u16(0).f32(1 / (x.f[n - 1] - x.f[0])); if (fmt < 3) w.f32(x.step).f32(x.base); for (let k = 0; k < n; k++) if (fmt === 3) w.f32(x.f[k]).f32(x.v[k]).f32(x.m[k]); else if (fmt === 2) w.u16(x.f[k] << 5).u16(x.q[k]).u16(x.t[k] & 0xFFFF); else w.u32((x.f[k] << 24 | x.q[k] << 12 | x.t[k] & 0xFFF) >>> 0); w.align(4); } // tidied keys
+    for (const [p, a, tidied] of late) { if (tidied) continue; w.at(p, w.p - at); const n = a.length, F = A.frames; w.u16(n).u16(0).f32(1 / (F[n - 1] - F[0])); for (let k = 0; k < n; k++) { const x = Math.max(0, k - 1), y = Math.min(n - 1, k + 1); w.f32(F[k]).f32(a[k]).f32((a[y] - a[x]) / (F[y] - F[x])); } } });
   w.align(4); w.at(4, w.p); return r;
 }
 // SCN0 v4. src: { frames, step, sets:[{name, lights:[{type, rgb:[[r,g,b]..], dir:[[x,y,z]..]}]}], fogs:[{name,rgb,start,end}] }
@@ -570,11 +572,11 @@ function brres(sc, o = {}) {
   const name = o.name || 'model', texs = new Map(), stats = { cmpr: 0, rgb5a3: 0, normal: 0, lossless: 0 }, m = mdl0(Object.assign(sc, { multiply: o.multiply, noMips: o.mips === false, floats: !!o.floats }), name, o.strips);
   for (const mt of sc.mats) for (const l of mt.layers) if (l.shadow) { if (o.shadowTex !== false) texs.set(l.name, tex0(l.name, { fmt: WII.I8, levels: 1, data: SH.shadowPixels(), w: 512, h: 512 })); /* a stand-in picture: the game draws the fighters' shadows into it */ } else if (!texs.has(l.name) && sc.tex.has(l.t.id)) { const t = sc.tex.get(l.t.id), e = l.ind ? normalTex(t, l.ind) : l.env ? t.faces.length < 6 ? encTex(t) /* some reflections are a plain picture */ : (c => encTex(c, c.px))(cubeToSphere(t)) : encTex(t); stats[l.ind ? 'normal' : e.fmt === 14 ? 'cmpr' : 'rgb5a3']++; if (e.lossless) stats.lossless++; texs.set(l.name, tex0(l.name, o.mips === false ? oneLevel(e) : e)); }
   // one or several animations: every .omo is a CHR0, and every .mta its SRT0, PAT0, CLR0 and VIS0
-  const G = { chr: [], clr: [], pat: [], srt: [], vis: [] }, chrs = sc.anims || (sc.anim ? [{ name: o.animName || name, anim: sc.anim }] : []); for (const { name: n, anim } of chrs) G.chr.push([n, chr0(sc, n, anim)]);
+  const keyRep = [], G = { chr: [], clr: [], pat: [], srt: [], vis: [] }, chrs = sc.anims || (sc.anim ? [{ name: o.animName || name, anim: sc.anim }] : []); for (const { name: n, anim } of chrs) G.chr.push([n, chr0(sc, n, anim, keyRep)]);
   sc.mtas.forEach(({ name: n, mta }, a) => { const c = clr0(sc, n, mta), p = pat0(sc, n, texs, mta), q = scrolls(sc.mats, mta), v = vis0(sc, n, mta, a); if (c) G.clr.push([n, c]); if (p) G.pat.push([n, p]); if (q) G.srt.push([n, srt0(sc, q, n)]); if (v) G.vis.push([n, v]); });
   if (!sc.mtas.length) { const q = scrolls(sc.mats, null); if (q) G.srt.push([name, srt0(sc, q, name)]); }
   const groups = [['3DModels(NW4R)', [[name, m]]], ['Textures(NW4R)', [...texs].sort((a, b) => a[0] < b[0] ? -1 : 1)], ['AnmChr(NW4R)', G.chr], ['AnmClr(NW4R)', G.clr], ['AnmTexPat(NW4R)', G.pat], ['AnmTexSrt(NW4R)', G.srt], ['AnmVis(NW4R)', G.vis], ['AnmScn(NW4R)', sc.scns || (sc.scn0 ? [[name, sc.scn0]] : [])]].filter(g => g[1].length || g[0][0] === '3');
-  const data = pack(groups), shaders = m.shaders.map(s => ({ name: s.mat.name, code: decompileTEV(data, m.at + s.off, s.mat) })); return { data, shaders, stats, geo: m.geo, grid: m.grid };
+  const data = pack(groups), shaders = m.shaders.map(s => ({ name: s.mat.name, code: decompileTEV(data, m.at + s.off, s.mat) })); return { data, shaders, stats, geo: m.geo, grid: m.grid, keys: keyRep };
 }
 const API = { W, png, zip, crc, buildScene, sampleAnim, animOf, bakeAnim, keepOnes, pngFiles, gltf, fbx, dae, smd, smdAnim, brres, scn0, scn0Source, rawFile, decompileTEV, linearKeys, lightAt, texName, useNames, cubeToSphere, encTex, texBrres, strips, stripsBest };
 if (typeof module !== 'undefined') module.exports = API; G.S4X = API;

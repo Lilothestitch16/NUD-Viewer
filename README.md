@@ -10,11 +10,12 @@ Views Super Smash Bros. for Wii U stage and character models and exports them to
 
 Run `NUD-Viewer.exe` (64-bit Windows 10 or 11). It unpacks itself first, which takes a few seconds.
 `NUD-Viewer-folder.zip` is the same app without the unpacking step: extract it and run `NUD Viewer.exe`.
-Startup errors are logged in `%APPDATA%\NUD Viewer\log.txt`.
+Startup errors are logged in `%APPDATA%\NUD Viewer\log.txt`. The log also says how long the start took and which graphics driver is in use. If the viewer is not ready after a minute, it asks whether to keep waiting, use software drawing or close; it never closes by itself.
 
 Drag files or folders onto the window, use the File menu, or pass files on the command line.
 
 - **Add a model** (Meshes tab) puts another model into the open scene. Pick its files together.
+- **Import objects...** (Meshes tab, File menu or Ctrl+I) brings objects from another `.nud`, `.mdl0` or `.brres` into the open model. See Import objects below.
 - **Clear all models** (Meshes tab or File menu) closes everything that is open. Files on disk are not touched.
 - **Open folder** loads every model in a folder and shows the first one.
 - **Open stage** takes a stage folder (the one holding `model`, `animation`, `param` and `render`), shows all of its models together and matches each `.omo` to its model by bone.
@@ -87,6 +88,53 @@ Tick **UV editor** above the 3D view (or press Ctrl+U) and click a surface. The 
 
 Edits also go into every export format. Tangents are not recalculated, so normal-mapped surfaces can light oddly after flipping or turning their UVs.
 
+## Vertex colours and alpha
+
+Under **Edit mesh > Vertex colour**, for the selected objects, faces or points.
+
+- **Change**: colour, alpha or both. **Replace** puts the value there, **Tint** multiplies what is there. **Strength** mixes it with the old value.
+- Values are the ones stored in the file. For colour, 127 is normal brightness and 255 is twice as bright. For alpha, 0 is clear and 127 or more is solid.
+- **Brush** paints on the selected objects by dragging, and only on the selected faces or points when there are any. Drag beside the object to turn the view.
+- **Sharp edge around the faces** doubles the points at the border, so that Apply stops there instead of fading into the next faces.
+- Alpha only shows on a material that blends. **Turn on transparency** sets the material of the selected objects to alpha blending (source 1, destination 1).
+- **See colours** and **See alpha** show them alone. Undo works, and the colours go into Save .nud and the exports.
+
+## Merge, rename and duplicate objects
+
+- **Merge objects...** (Meshes tab): tick the objects, then press Merge. **Main object** gives the bone, the settings and the place in the drawing order. **Polygons** chooses whether they all stay as they are (each keeps its material), are joined where the material is the same, or become one with the first material. Nothing moves in the frame that is shown.
+- **Rename**: open an object in the list and press Rename, or use Name under Edit mesh. Names are plain letters, digits and signs; spaces become `_`. Polygons have no names of their own in a `.nud`: they use the object's name with a number in the exports.
+- A `.mta` can show and hide an object by name. After renaming one of those, exports from here still have the animation, but the game looks for the old name.
+- **Duplicate**: open an object in the list and press Duplicate. The copy has all its polygons and materials, is called `..._copy`, and sits in the same place, selected and ready to move. To copy only some polygons or faces, select them under Edit mesh and press Duplicate there.
+- All three can be undone.
+
+## Reassign materials
+
+Open an object in the Meshes tab. Every polygon has a menu with all materials of its model: choose one to put it on that polygon. **Give all of them one material...** does the whole object at once. The last entry, **From another model or a file...**, opens the form below.
+
+## Replace a material
+
+Click an object, open the Material tab and press **Replace material...**. Pick one of the pictures, choose what to put it on, and press Replace.
+
+- **Take it from**: this model, another open model, or a file (`.nud`, `.mdl0`, `.brres`). In the exe the `.nut` beside a `.nud` is read by itself. For a `.mdl0`, pick its `.brres` or `.tex0` files with it.
+- **Replace on**: this polygon, the whole object, the polygons selected in Edit mesh, or every polygon with the same material. After replacing on several, "The same polygons again" lets you try another one on them.
+- **Keep the textures it has now** takes only the rest of the new material: flags, blending, culling and properties. Its picture and repeat stay.
+- Textures that come along are added to the model, and dropped again when nothing uses them. **Save .nud** then also writes a `.nut`.
+- A material with a normal map gets tangents, and a material with a second layer gets a second UV set (a copy of the first), if the object has none.
+- The material brings its own name hash, so a `.mta` animation follows the new material and no longer plays for the old one on that object.
+- Undo works, in the form or with Ctrl+Z in Edit mesh.
+
+## Import objects
+
+Pick a `.nud`, `.mdl0` or `.brres`, tick the objects you want, and press Import. They become part of the open model: you can move, merge, delete and re-rig them, undo works, and every export has them.
+
+- `.nud`: the app takes the `.nut` and `.vbn` with the same name from the same folder by itself. In a browser, pick them together. Materials come along unchanged.
+- `.mdl0` (versions 8 to 11): add the `.brres` or `.tex0` files with its textures. A texture that the open model already has under that name is used by itself. A missing one shows as a grey checker with the right name.
+- **Follow bone**: the bone of the same name (`StgDolpic_transChikei` and `XDolpic_transChikei_O_OBJ_O_HIR` count as the same), or the nearest parent that exists, or one bone you choose. Weights to several bones are kept when all of those bones are here and the size is 1.
+- **Place**: where the objects were in their own model, or the middle of the view. **Size** scales them.
+- Brawl materials become plain Smash 4 materials: the main texture with its wrap and movement, vertex colours, shader brightness, blending, alpha test, culling, lit or unlit. Fog and brightness for lit ones are copied from the materials this model uses most. Extra texture layers (reflections, second textures) and per-stage TEV effects are left out.
+- **Save .nud** also writes a `.nut` with every texture of the model when textures were imported. The original textures are copied byte for byte. This was checked by reading the files back, not in the game.
+- Compressed files and objects that keep their vertices inside the draw list are not read. Open those in BrawlBox and save them again first.
+
 ## Editing meshes
 
 **Edit mesh** (beside UV editor, or Ctrl+M) works on whole objects, faces or points (keys 1, 2, 3).
@@ -153,6 +201,29 @@ With SMD, glTF or GLB picked, **Export** in the Export tab chooses **Model and a
 If a model has several `.omo` files open, one or all of them can be exported: SMD writes one file each, glTF and GLB hold them all in one file.
 Motion runs at 60 frames per second. SMD keys carry their real frame number, so with **Key every** above 1 there are gaps between them; use 1 frame for tools that need every frame, such as Source's studiomdl. SMD has no bone scale.
 
+### Material names
+
+A `.nud` has no material names, only a hash of each name in `NU_materialHash`. The hash is the CRC-32/BZIP2 of the name: polynomial `04C11DB7`, highest bit first, starting with all bits set and inverted at the end. It was worked out from the `.mta` files, which hold the name and the hash of every material they animate: all 249 names in the Brawl stages give their hash.
+
+A name is made of the Maya material and the settings of the shader:
+
+`phong17` `_S_CUS_0xa2001001` `______VTC__AT_GREATER192_`
+
+| Part | Meaning |
+|---|---|
+| `phong17`, `yane`, `station03` | The Maya material. In Delfino Plaza many are Japanese: `yane` roof, `suna` sand, `yuka` floor, `iruka` dolphin, `kuukou` airport |
+| `S_CUS_0xa2001001` | The material flags |
+| `A_AB`, `A_ADD`, `A_OFF` | Alpha blending, additive, no blending |
+| `AT_GREATER192` | Alpha test |
+| `AT_ZWRITE_OFF`, `CULLNONE` | No depth writes, both sides drawn |
+| `NORMEXP16`, `NORMOFF`, `VTC` | 16-bit normals, no normals, vertex colors |
+
+So the end of a name is mostly known from the material itself, and the start was searched for: numbered Maya names, the objects' names, and Japanese and English words. A name counts only if it gives the exact hash and fits the blending, alpha test and culling. Known names that were left in the search as a check were found again without a mistake. A few names could still be a chance match.
+
+`src/names.js` has the names of 1,010 of the 1,592 different materials in the regular and Omega Brawl stages, and a few that only the `.mta` files use. Names in a `.mta` you open are added. F-Zero, Halberd and Delfino Plaza have the most without a name. The Material tab shows the name, or the hash if it is not known.
+
+**Export > Material names**: **Original** writes the whole name, **Original, short** only the start (`yane`), and **Flags and number** the old `mat_A4011001_0C`, which is also used where the name is not known. Export the model and its SRT0 and PAT0 with the same choice, because Brawl matches them by material name.
+
 ### Texture names
 
 A `.nut` has no texture names. Each texture has only a number in its `GIDX` block. In a stage that is `20000000` plus a running index, the same for one picture in every model of the stage. It is not a hash, so the original names cannot be worked out from it, and no other file of the stage has them.
@@ -180,7 +251,7 @@ Two forms of `.omo` data are worth knowing: a translation with flag byte 0x00 st
 
 ### Lights of a single model
 
-Every Smash 4 stage paints its vertex colours and `NU_diffuseColor` for its own lights, so a model only looks right with them. When you open a `.nud` from a stage's `model` folder, the desktop app also reads that stage's `render/light_set_param.bin`, `render/refection_cubemap.nut` and `animation/light*.bin`, unless you picked your own. If they are not there, a neutral light is used, set to suit the brightness of the model's materials.
+Every Smash 4 stage paints its vertex colours and `NU_diffuseColor` for its own lights, so a model only looks as in the game with them. The viewer starts with **Neutral headlight**, which follows the camera; choose the stage's light file under **Lights > Source**. That choice stays until you close the program. The headlight is only for viewing: exports use the stage's lights whenever they are open. When you open a `.nud` from a stage's `model` folder, the desktop app also reads that stage's `render/light_set_param.bin`, `render/refection_cubemap.nut` and `animation/light*.bin`, unless you picked your own. If they are not there, exports use the headlight too. Its strength is set to suit the brightness of the model's materials.
 
 ### MikuMikuDance (.pmx, .fx, .fxsub)
 
@@ -204,6 +275,14 @@ Without MME the model shows in MMD with its first texture only.
 - Lights, fog and `.mta` values are those of the exported frame. Moving textures keep moving on their own.
 - MMD plays 30 frames per second, so every second `.omo` frame is used. MMD bones cannot scale, so scaling in an `.omo` is left out.
 - Shadow and placeholder meshes are left out unless **Placeholder meshes** is on under Lights. MMD has no use for them.
+
+**Reduce keyframes** (`.brres`) starts from every frame of the `.omo` and keeps only the keys that are needed, with new tangents for the curves between them. The number is a limit, in the model's units, on how far any part of the model may end up from its original place on any frame. After writing, the export says how many keys are left and what the largest difference was. Bones that carry something far away get a stricter limit by themselves. Turning this on replaces **Key every**.
+
+**Optimize animation** (`.brres`) stores keys in Brawl's smaller formats (4 or 6 bytes instead of 12) where they are exact enough, and leaves out values that are the same as the bone's rest pose in the MDL0. If you later change the rest pose of such a bone, the animation follows the new pose there. With **Bake animation** on, nothing is left out.
+
+BrawlBox v0.77 plays curves a little differently from the Wii beside keys on neighbouring frames. Reduced curves stay within the limit both ways.
+
+**Rest pose** is how the bones stand in the exported model. **Current frame** and **Frame 0** take it from the `.omo`. **T-Pose** (`.brres`) takes the pose stored in the `.vbn`, with no animation; weighted parts are then exactly as they were modelled. The CHR0 moves the model the same way with any of them. Stage parts that only get their place from the animation sit where the `.vbn` has them, often at the centre, until the CHR0 plays. Without a `.vbn` there is only one pose.
 
 **Bake animation** writes position, rotation and scale for every bone on every frame, in every format. Nothing is left to the rest pose or to interpolation, but files are much larger. In a CHR0, a value that never changes is stored once, as fixed.
 
@@ -287,7 +366,7 @@ Fitted against an in-game image of Delfino Plaza. Everything is multiplied as st
     light  = ambient + sum of light colour * max(0, -N . direction)     (1 when flag bit 0x04000000 is clear)
     result = mix(colour, fog colour, mix(fogParams.z, fogParams.w, clamp((depth - fogParams.x) / (fogParams.y - fogParams.x))))
 
-Two-texture materials (flag 0x08) show the second texture over the first by its own alpha times the vertex alpha. Only the first texture decides what is see-through, as on the dolphin of Delfino Plaza's platform, which is painted on the bars of a wire grid. Reflections are multiplied by the alpha of the diffuse texture, which is a shine map on metal such as the Halberd's platform. They are added at 0.4 × `NU_reflectionParams.x`, measured from game screenshots of Delfino Plaza's Shine Sprite and bells; `.brres`, `.pmx` and the viewer share that value.
+Two-texture materials (flag 0x08) show the second texture over the first by its own alpha times the vertex alpha. Only the first texture decides what is see-through, as on the dolphin of Delfino Plaza's platform, which is painted on the bars of a wire grid. Reflections are multiplied by the alpha of the diffuse texture, which is a shine map on metal such as the Halberd's platform. They are added at 0.4 × `NU_reflectionParams.x`, measured from game screenshots of Delfino Plaza's Shine Sprite and bells, and at 0.1 × on materials of the type `A6091005`, measured on the white parts of its moving platforms; `.brres`, `.pmx` and the viewer share that value.
 
 See-through materials with factors 1, 1 write depth when their texture is solid apart from holes and their vertex alpha is full. That is a rule of this viewer, worked out from game screenshots; the file does not say it.
 Materials with a normal map bend the diffuse texture lookup by it. The strength is `NU_normalParams.x * NU_normalParams.z`:
@@ -303,6 +382,7 @@ Fog colours come from `light_set_param.bin`, with the 0 to 10000 range used by t
 
 - `.nud` files hold material flags, not shader code. TEV shaders are rebuilt from the flags; the `.glsl` files are decompiled from those rebuilt shaders.
 - `.brres`: reflections are approximated, bump lighting follows the light of the exported frame, and weighted vertices are frozen in the rest pose.
+- Reduced CHR0 keys are checked on whole frames. Weighted parts are frozen in the CHR0's rest pose anyway, so they are measured as frozen.
 - `.brres`: bones whose `.vbn` rotation is (1, 1, 1) are written with rotation 1, 1, 1. Brawl reads that as 1 degree, so those parts tilt by about a degree until the CHR0 plays.
 
 - Third texture layers, fresnel, `NU_angleFadeParams` and `NU_lightMapColorOffset` are not used. Effects (`.ptcl`, `.efc`) and sound are not read.

@@ -51,8 +51,9 @@ function createWindow() {
     width: 1360, height: 860, minWidth: 420, minHeight: 480, backgroundColor: '#9ec9dc', title: 'NUD Viewer',
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: false }
   });
-  let loaded = false;
-  win.webContents.on('did-finish-load', () => { loaded = true; log('page loaded'); });
+  let loaded = false; const t0 = Date.now(), quit = new AbortController(), done = what => { log(what, ((Date.now() - t0) / 1000).toFixed(1) + ' s'); if (!loaded) { loaded = true; quit.abort(); } }, page = win.webContents;
+  page.on('did-finish-load', () => done('page loaded')); page.on('dom-ready', () => log('page ready', ((Date.now() - t0) / 1000).toFixed(1) + ' s')); page.on('unresponsive', () => log('page is busy')); page.on('responsive', () => log('page answers again'));
+  ipcMain.removeAllListeners('step'); ipcMain.on('step', (_e, t) => { const s = String(t).slice(0, 200); if (/^running/.test(s)) done('page ' + s); else log('page ' + s); });
   win.webContents.on('did-fail-load', (_e, code, text, url, main) => { if (main && code !== -3) fail('The viewer page did not load.', `${text} (${code}) ${url}`); });
   win.webContents.on('preload-error', (_e, p, err) => fail('The viewer could not connect to Windows.', err));
   win.webContents.on('console-message', (...a) => { const m = a[0] && a[0].message !== undefined ? a[0] : { level: a[1], message: a[2] }; if (m.level === 'error' || m.level === 3) log('page error', m.message); });
@@ -62,7 +63,10 @@ function createWindow() {
     const r = await dialog.showMessageBox({ type: 'error', title: 'NUD Viewer', message: 'The 3D view stopped working.', detail: `Reason: ${d.reason} (${d.exitCode})\n${noBox ? 'Windows blocked the protected process the view runs in. You can start without that protection; the app only reads files you pick.\n' : ''}Details are in ${logFile()}`, buttons: [noBox ? 'Start without protection' : 'Restart', 'Close'], defaultId: 0, cancelId: 1 });
     if (r.response === 0) app.relaunch({ execPath: process.env.PORTABLE_EXECUTABLE_FILE || process.execPath, args: process.argv.slice(1).concat(noBox ? ['--no-sandbox'] : []) }); app.exit(0);
   });
-  setTimeout(() => { if (!loaded) fail('The viewer page took too long to load.', 'No answer after 60 seconds.'); }, 60000);
+  // A slow start is not an error: a first start, a virus scan or a slow graphics driver can take minutes. Ask, never close by itself, and take the question away once the page answers.
+  setTimeout(async () => { if (loaded || !win || switching) return; log('still starting after 60 s');
+    const r = await dialog.showMessageBox({ type: 'info', title: 'NUD Viewer', message: 'NUD Viewer is still starting.', detail: `This can take a few minutes on the first start, while Windows checks the new file or while the graphics driver is slow. This message goes away when the viewer is ready.${soft ? '' : '\n\nIf it never gets ready, start with software drawing. It is slower, but does not need the graphics driver.'}`, buttons: soft ? ['Keep waiting', 'Close NUD Viewer'] : ['Keep waiting', 'Use software drawing', 'Close NUD Viewer'], defaultId: 0, cancelId: 0, noLink: true, signal: quit.signal });
+    if (loaded || r.response === 0) return; if (!soft && r.response === 1) useSoftware('chosen while starting'); else { log('closed while starting'); app.exit(0); } }, 60000);
   win.on('closed', () => { win = null; });
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', e => e.preventDefault());
@@ -77,6 +81,7 @@ function menu() {
       { label: 'Open stage…', accelerator: 'CmdOrCtrl+Shift+O', click: () => win && win.webContents.send('command', 'stage') },
       { label: 'Open the sample stage', click: () => win && win.webContents.send('command', 'sample') },
       { label: 'Clear all models', accelerator: 'CmdOrCtrl+Shift+X', click: () => win && win.webContents.send('command', 'clear') },
+      { label: 'Import objects…', accelerator: 'CmdOrCtrl+I', click: () => win && win.webContents.send('command', 'objects') },
       { type: 'separator' },
       { label: 'Export…', accelerator: 'CmdOrCtrl+E', click: () => win && win.webContents.send('command', 'export') },
       { type: 'separator' }, { role: 'quit' }] },
@@ -92,6 +97,8 @@ function safeRel(name) {
 }
 
 ipcMain.handle('startup-files', () => argFiles(process.argv, process.cwd()));
+// Objects from another .nud: its textures and bones lie beside it under the same name.
+ipcMain.handle('beside', (_e, paths) => { const out = []; for (const p of (Array.isArray(paths) ? paths : []).filter(p => typeof p === 'string' && path.isAbsolute(p) && /\.nud$/i.test(p))) for (const x of ['.nut', '.vbn']) { const f = p.replace(/\.nud$/i, x); try { if (fs.statSync(f).isFile()) out.push({ name: path.basename(f), folder: path.basename(path.dirname(f)), data: fs.readFileSync(f) }); } catch { /* not there */ } } return out; });
 ipcMain.handle('stage-light', (_e, paths) => stageLight((Array.isArray(paths) ? paths : []).filter(p => typeof p === 'string' && path.isAbsolute(p))));
 ipcMain.handle('export', async (_e, { folder, files }) => {
   const name = safeRel(folder), rel = files.map(f => [safeRel(f.name), f.data]);

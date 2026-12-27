@@ -95,14 +95,15 @@ function patchUV(u8, nud) { // a copy of the original .nud with the current UVs;
 function writeNUD(nud, src) { // the whole file from the model as it is now. Materials and names are copied from the original, so nothing unknown gets lost
   const le = nud.magic === 'NDWD', S0 = new DataView(src.buffer, src.byteOffset, src.byteLength), L = nud.layout, meshes = nud.meshes, polys = meshes.flatMap(m => m.polys), al = (n, a = 16) => Math.ceil(n / a) * a;
   const old = Array.from(src.subarray(L.names)), nameAt = new Map(), str = n => { if (nameAt.has(n)) return nameAt.get(n); const b = Array.from(n + '\0', c => c.charCodeAt(0) & 255); let at = -1; for (let i = 0; i + b.length <= old.length && at < 0; i++) if ((i === 0 || old[i - 1] === 0) && b.every((v, k) => old[i + k] === v)) at = i; if (at < 0) { while (old.length % 16) old.push(0); at = old.length; old.push(...b); } nameAt.set(n, at); return at; };
-  meshes.forEach(m => str(m.name)); while (old.length % 16) old.push(0);
+  meshes.forEach(m => str(m.name)); const own = [...new Set(polys.flatMap(p => p.materials))].filter(m => m.own); own.forEach(m => Object.keys(m.at).forEach(str)); /* their parameter names */ while (old.length % 16) old.push(0);
   const enc = polys.map(p => encodePoly(p, le)), mats = new Map(); let at = al(0x30 + meshes.length * 0x30 + polys.length * 0x30); for (const p of polys) for (const m of p.materials) if (!mats.has(m)) { mats.set(m, at); at = al(at + m.raw[1] - m.raw[0]); }
   const idx0 = at; let ni = 0, nv = 0, na = 0; for (const e of enc) { e.ip = ni; ni = al(ni + e.idx.length); e.vp = nv; nv = al(nv + e.vtx.length); e.ap = e.add ? na : 0; if (e.add) na = al(na + e.add.length); }
   const vtx0 = idx0 + ni, add0 = vtx0 + nv, names = add0 + na, o = new Uint8Array(names + old.length), v = new DataView(o.buffer), u32 = (p, x) => v.setUint32(p, x >>> 0, le), u16 = (p, x) => v.setUint16(p, x & 0xFFFF, le), f32 = (p, x) => v.setFloat32(p, x, le);
   o.set(src.subarray(0, 0x30)); u32(4, o.length); u16(10, meshes.length); u32(16, idx0 - 0x30); u32(20, ni); u32(24, nv); u32(28, na); nud.sphere.forEach((x, i) => f32(32 + i * 4, x));
   let pi = 0x30 + meshes.length * 0x30, k = 0; meshes.forEach((m, i) => { const h = 0x30 + i * 0x30; m.sphere.forEach((x, c) => f32(h + c * 4, x)); (m.centre || m.sphere).slice(0, 3).forEach((x, c) => f32(h + 16 + c * 4, x)); f32(h + 28, m.sortBias); u32(h + 32, str(m.name)); u16(h + 36, m.unk || 0); u16(h + 38, m.boneFlag); u16(h + 40, m.bone); u16(h + 42, m.polys.length); u32(h + 44, pi);
     for (const p of m.polys) { const e = enc[k++]; u32(pi, e.ip); u32(pi + 4, e.vp); u32(pi + 8, e.ap); u16(pi + 12, p.nv); o[pi + 14] = p.vertSize; o[pi + 15] = p.uvSize; p.materials.forEach((x, c) => u32(pi + 16 + c * 4, mats.get(x))); u16(pi + 32, p.idx.length); o[pi + 34] = p.strip | 0x40; o[pi + 35] = p.polyFlag; o.set(p.tail, pi + 36); pi += 0x30; o.set(e.idx, idx0 + e.ip); o.set(e.vtx, vtx0 + e.vp); if (e.add) o.set(e.add, add0 + e.ap); } });
-  for (const [m, to] of mats) { o.set(src.subarray(m.raw[0], m.raw[1]), to); for (const [n, p] of Object.entries(m.at)) if (n !== 'NU_materialHash') m.params[n].forEach((x, i) => { if (Math.fround(x) !== S0.getFloat32(p + i * 4, le)) f32(to + p - m.raw[0] + i * 4, x); }); }
+  for (const [m, to] of mats) { const b = m.own ? m.own.u8 : src, s = m.own ? new DataView(b.buffer, b.byteOffset, b.byteLength) : S0; o.set(b.subarray(m.raw[0], m.raw[1]), to); u16(to + 8, m.src); u16(to + 12, m.dst); if (m.own) { m.textures.forEach((t, i) => u32(to + 32 + i * 24, t.id)); for (const [n, p] of Object.entries(m.at)) u32(to + p - m.raw[0] - 12, str(n)); }
+    for (const [n, p] of Object.entries(m.at)) if (n !== 'NU_materialHash') m.params[n].forEach((x, i) => { if (Math.fround(x) !== s.getFloat32(p + i * 4, le)) f32(to + p - m.raw[0] + i * 4, x); }); }
   o.set(old, names); return o;
 }
 function encodePoly(p, le) { // indices and vertices of one polygon, in the vertex format it says it has
@@ -128,6 +129,12 @@ function readMat(r, off, names) {
   assignRoles(m);
   return m;
 }
+function makeMat(d, le) { // a material built from its values: { flags, src, dst, alphaTest, alphaFunc, refAlpha, cull, unk, zBias, textures, params, hash }. It brings its own bytes (m.own), so writeNUD can copy it like the others
+  const P = Object.entries(d.params).filter(([k]) => k !== 'NU_materialHash'); P.push(['NU_materialHash', [0, 0, 0, 0]]); const at0 = 32 + d.textures.length * 24, size = at0 + P.reduce((s, [, v]) => s + 16 + v.length * 4, 0), names = P.map(([k]) => k + '\0').join(''), u = new Uint8Array(size + names.length), v = new DataView(u.buffer), U = (p, x) => v.setUint32(p, x >>> 0, le), H = (p, x) => v.setUint16(p, x & 0xFFFF, le);
+  U(0, d.flags); H(8, d.src || 0); H(10, d.textures.length); H(12, d.dst || 0); u[14] = d.alphaTest || 0; u[15] = d.alphaFunc || 0; H(16, d.refAlpha || 0); H(18, d.cull); U(24, d.unk || 0); U(28, d.zBias || 0);
+  d.textures.forEach((t, i) => { const p = 32 + i * 24; U(p, t.id); H(p + 10, t.mapMode || 0); u.set([t.wrapS, t.wrapT, t.min ?? 3, t.mag ?? 2, t.mip ?? 6, t.unk || 0], p + 12); H(p + 22, t.unk2 || 0); });
+  let p = at0, n = 0; P.forEach(([k, a], i) => { const len = 16 + a.length * 4; U(p, i < P.length - 1 ? len : 0); U(p + 4, n); u[p + 11] = a.length; a.forEach((x, c) => v.setFloat32(p + 16 + c * 4, x, le)); if (k === 'NU_materialHash') U(p + 16, d.hash || 0); p += len; n += k.length + 1; }); for (let i = 0; i < names.length; i++) u[size + i] = names.charCodeAt(i);
+  const m = readMat(new R(u, le), 0, size); m.own = { u8: u, le }; return m; }
 const DUMMY = { 0x10101000: 'stage cube low', 0x10102000: 'stage cube high', 0x10080000: 'dummy ramp', 0x10040001: 'pokemon stadium', 0x10040000: 'punch-out', 0x10100000: 'shadow map' };
 function assignRoles(m) { // low flag byte says which maps exist; the slot order is fixed
   const f = m.flags, lo = f & 0xFF, b3 = f >> 8 & 0xFF, dr = !!(lo & 0x20), sph = !!(lo & 0x10), rc = !!(lo & 4), nrm = !!(lo & 2);
@@ -171,7 +178,7 @@ function opaque(t) { if (t.opaque === undefined) { const px = decodeTex(t); t.op
 function parseMTA(u8) {
   if (td.decode(u8.subarray(0, 4)) !== 'MTA4') throw Error('Not an MTA file'); const r = new R(u8), U = o => r.v.getUint32(o), H = o => r.v.getUint16(o), F = o => r.v.getFloat32(o);
   const m = { version: U(4), header: U(8), start: U(12), end: U(16), fps: U(20) || 60, mats: [], vis: [] };
-  for (let i = 0, n = U(24), at = U(28); i < n; i++) { const e = U(at + i * 4), x = { name: r.str(U(e)), hash: U(e + 4), hash2: U(e + 28), props: [], pat: null };
+  for (let i = 0, n = U(24), at = U(28); i < n; i++) { const e = U(at + i * 4), x = { name: r.str(U(e)), hash: U(e + 4), hash2: U(e + 28), props: [], pat: null }; if (x.name && matHash(x.name) === x.hash) heard.set(x.hash, x.name);
     if (u8[e + 16]) { const q = U(U(e + 20)); if (q) { x.pat = { tex: U(q), frames: U(q + 12) + 1, keys: [] }; for (let k = 0, c = U(q + 4), o = U(q + 8); k < c; k++) x.pat.keys.push({ tex: U(o + k * 8), frame: U(o + k * 8 + 4) }); } }
     for (let k = 0, c = U(e + 8), o = U(e + 12); k < c; k++) { const q = U(o + k * 4), size = U(q + 8), frames = U(q + 12), d = U(q + 20), v = new Float32Array(size * frames); for (let j = 0; j < v.length; j++) v[j] = F(d + j * 4); x.props.push({ name: r.str(U(q)), size, frames, v }); } m.mats.push(x); }
   for (let i = 0, n = U(32), at = U(36); i < n; i++) { const e = U(at + i * 4), d = U(e + 8), x = { name: r.str(U(e)), frames: U(d) + 1, keys: [] }; for (let k = 0, c = H(d + 6), o = U(d + 8); k < c; k++) x.keys.push({ frame: H(o + k * 4), on: u8[o + k * 4 + 2] !== 0 }); m.vis.push(x); }
@@ -181,6 +188,12 @@ function parseMTA(u8) {
 const mtaProp = (p, f) => { const k = (f % p.frames) * p.size; return Array.from(p.v.subarray(k, k + p.size)); };
 const mtaPat = (p, f) => { let t = p.tex; f %= p.frames; for (const k of p.keys) { if (f < k.frame) break; t = k.tex; } return t; };
 const mtaVis = (v, f) => { let on = true; for (const k of v.keys) { if (f < k.frame) break; on = k.on; } return on; };
+// NU_materialHash is the CRC-32/BZIP2 of the material's name: polynomial 04C11DB7, highest bit first, all bits set at the start and inverted at the end
+const HT = new Uint32Array(256).map((_, i) => { let c = i << 24; for (let k = 0; k < 8; k++) c = c & 0x80000000 ? 0x04C11DB7 ^ c << 1 : c << 1; return c; });
+const matHash = s => { let c = -1; for (let i = 0; i < s.length; i++) c = HT[(c >>> 24 ^ s.charCodeAt(i)) & 255] ^ c << 8; return ~c >>> 0; };
+let known = null; const heard = new Map();
+function matName(m) { if (!known) { known = new Map(); const l = (G.S4N || (typeof require !== 'undefined' ? require('./names.js') : {})).MATERIALS || {}; for (const end in l) for (const a of l[end].split(' ')) known.set(matHash(a + end), a + end); } const h = m.hash >>> 0; return heard.get(h) || known.get(h) || null; }
+const matShort = n => n.replace(/_+S_CUS_0x[0-9a-f]{8}.*$/i, '') || n;
 const mtaFor = (mta, m) => mta ? mta.mats.filter(x => x.hash === m.hash || x.hash2 && x.hash2 === m.hash) : [];
 function mtaMat(mta, m, f) { // what an .mta changes on one material at a whole frame -> { params, tex } or null
   const l = mtaFor(mta, m); if (!l.length) return null; f = Math.floor(f) % mta.frames; const o = { params: {}, tex: null }; for (const x of l) { for (const p of x.props) if (p.frames) o.params[p.name] = mtaProp(p, f); if (x.pat) o.tex = mtaPat(x.pat, f); } return o;
@@ -201,7 +214,7 @@ function parseNUT(u8) {
     const data = r.u32() + h, mipData = r.u32() + h, gtx = r.u32() + h; r.u32();
     const cube = (caps & 0x200) !== 0, faces = cube ? 6 : 1; let id = 0;
     for (let q = h + 0x30; q < h + hs; q += 4) if (r.v.getUint32(q, false) === 0x47494458) { id = r.v.getUint32(q + 8, r.le); break; }
-    const t = { id, w, h: hh, type, fmt: FMT[type] || 'type ' + type, mips, cube, faces: [], tileMode: 0, total, dataSize };
+    const t = { id, w, h: hh, type, fmt: FMT[type] || 'type ' + type, mips, cube, faces: [], tileMode: 0, total, dataSize }; Object.defineProperty(t, 'raw', { value: { magic, u8, h, hs, data, mip: mipData - h ? mipData : 0, gtx, total } }); // not listed: only writeNUT needs it
     if (magic === 'NTWU') {
       r.p = gtx; const g = {}; for (const k of ['dim', 'width', 'height', 'depth', 'numMips', 'format', 'aa', 'use', 'imageSize', 'imagePtr', 'mipSize', 'mipPtr', 'tileMode', 'swizzle', 'alignment', 'pitch']) g[k] = r.u32();
       t.gtx = g; t.tileMode = g.tileMode; t.swizzle = g.swizzle;
@@ -213,7 +226,8 @@ function parseNUT(u8) {
 }
 const blk = f => f === 'RGBA' ? 4 : f === 'BC1' || f === 'BC4' ? 8 : 16;
 const levelSize = (w, h, f) => f === 'RGBA' ? w * h * 4 : ((w + 3) >> 2) * ((h + 3) >> 2) * blk(f);
-function untile(src, w, h, fmt, g, slice) { // GX2 (AMD R600) 2D/1D thin tiling, 2 pipes / 4 banks
+function untile(src, w, h, fmt, g, slice, into) { // into: the other way, from plain rows into tiles
+  // GX2 (AMD R600) 2D/1D thin tiling, 2 pipes / 4 banks
   const bpe = blk(fmt), bpp = bpe * 8, bc = fmt !== 'RGBA', W = bc ? (w + 3) >> 2 : w, H = bc ? (h + 3) >> 2 : h, out = new Uint8Array(W * H * bpe);
   const pitch = g.pitch, sliceBytes = g.imageSize / Math.max(1, g.depth), tm = g.tileMode, pSw = (g.swizzle >> 8) & 1, bSw = (g.swizzle >> 9) & 3;
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
@@ -231,10 +245,26 @@ function untile(src, w, h, fmt, g, slice) { // GX2 (AMD R600) 2D/1D thin tiling,
       const macro = ((x >> 5) + (pitch >> 5) * (y >> 4)) * 512 * bpe + slice * sliceBytes, t = el + macro / 8;
       a = (Math.floor(t / 256) * 2048) + (t & 255) + (pipe << 8) + (bank << 9);
     }
-    const o = (y * W + x) * bpe; for (let k = 0; k < bpe; k++) out[o + k] = src[a + k];
+    const o = (y * W + x) * bpe; if (into) for (let k = 0; k < bpe; k++) into[a + k] = src[o + k]; else for (let k = 0; k < bpe; k++) out[o + k] = src[a + k];
   }
   return out;
 }
+// Where the Wii U keeps each level of a 2D texture. The rule gives the same numbers as all the textures of the 28 Brawl stages.
+function surface(w, h, fmt, mips) { const b = blk(fmt), bc = fmt !== 'RGBA', up = (n, a) => Math.ceil(n / a) * a, p2 = n => { let k = 1; while (k < n) k *= 2; return k; }, lv = []; let at = 0, tail = 13;
+  for (let i = 0; i < mips; i++) { let x = Math.max(1, w >> i), y = Math.max(1, h >> i); if (bc) { x = (x + 3) >> 2; y = (y + 3) >> 2; } if (i) { x = p2(x); y = p2(y); } const thin = tail < 13 || (i ? x < 32 || y < 16 : x <= 4 && y <= 4); if (thin && tail === 13) tail = i; const pitch = up(x, thin ? 8 : 32), size = pitch * up(y, thin ? 8 : 16) * b; lv.push({ at: i ? at : 0, pitch, size, tileMode: thin ? 2 : 4, w: Math.max(1, w >> i), h: Math.max(1, h >> i) }); if (i) at += size; }
+  return { lv, tail, image: lv[0].size, mip: at, align: lv[0].tileMode === 2 ? 256 : 512 * b }; }
+const texCopy = (t, id) => { const o = { ...t, id }; if (t.raw) Object.defineProperty(o, 'raw', { value: t.raw }); return o; };
+function writeNUT(list) { // [texture] -> .nut (NTWU). Textures that came from such a file are copied as they are; others are stored from t.levels (or their full-size picture)
+  const up = (n, a) => Math.ceil(n / a) * a, HX = { BC1: [0, 0x31], BC2: [1, 0x32], BC3: [2, 0x33], RGBA: [14, 0x1A], BC4: [21, 0x34], BC5: [22, 0x35] }, E = list.map(t => { const q = t.raw;
+    if (q && q.magic === 'NTWU') { const v = new DataView(q.u8.buffer, q.u8.byteOffset, q.u8.byteLength), head = q.u8.slice(q.h, q.h + q.hs), G = q.u8.slice(q.gtx, q.gtx + 0x80); return { t, head, G, img: q.u8.subarray(q.data, q.data + v.getUint32(q.gtx + 32)), mip: q.mip ? q.u8.subarray(q.mip, q.mip + v.getUint32(q.gtx + 40)) : null, align: v.getUint32(q.gtx + 56) || 256 }; }
+    if (!HX[t.fmt] || t.cube || !(t.levels || t.faces[0])) throw Error('The texture ' + hex(t.id) + ' cannot be saved in a .nut.'); const L = t.levels || [t.faces[0]], n = L.length, s = surface(t.w, t.h, t.fmt, n), hs = 0x30 + (n > 1 ? up(n * 4, 16) : 0) + 0x20, head = new Uint8Array(hs), G = new Uint8Array(0x80), H = new DataView(head.buffer), g = new DataView(G.buffer), img = new Uint8Array(s.image), mip = n > 1 ? new Uint8Array(s.mip) : null;
+    s.lv.forEach((l, i) => untile(L[i], l.w, l.h, t.fmt, { pitch: l.pitch, imageSize: l.size, depth: 1, tileMode: l.tileMode, swizzle: 0 }, 0, i ? mip.subarray(l.at) : img));
+    H.setUint32(0, s.image + s.mip + hs); H.setUint32(8, s.image + s.mip); H.setUint16(12, hs); head[17] = n; head[19] = HX[t.fmt][0]; H.setUint16(20, t.w); H.setUint16(22, t.h); H.setUint32(24, 1); if (n > 1) { H.setUint32(0x30, s.image); H.setUint32(0x34, s.mip); } head.set([0x65, 0x58, 0x74, 0, 0, 0, 0, 0x20, 0, 0, 0, 0x10], hs - 32); head.set([0x47, 0x49, 0x44, 0x58, 0, 0, 0, 0x10], hs - 16);
+    [1, t.w, t.h, 1, n, HX[t.fmt][1], 0, 1, s.image, 0, s.mip, 0, s.lv[0].tileMode, s.tail << 16, s.align, s.lv[0].pitch].forEach((x, i) => g.setUint32(i * 4, x)); for (let i = 1; i < n; i++) g.setUint32(64 + (i - 1) * 4, i === 1 ? s.image : s.lv[i].at); return { t, head, G, img, mip, align: s.align }; });
+  let at = 16; for (const e of E) { e.h = at; at += e.head.length; } for (const e of E) { e.d = at = up(at, e.align); at += e.img.length; if (e.mip) { e.m = at = up(at, e.align); at += e.mip.length; } } at = up(at, 16); for (const e of E) { e.g = at; at += 0x80; }
+  const o = new Uint8Array(at), v = new DataView(o.buffer), src = (list.find(t => t.raw && t.raw.magic === 'NTWU') || {}).raw; o.set([0x4E, 0x54, 0x57, 0x55, 2, 0x0E]); if (src) o.set(src.u8.subarray(4, 6), 4); v.setUint16(6, list.length);
+  for (const e of E) { o.set(e.head, e.h); v.setUint32(e.h + 32, e.d - e.h); v.setUint32(e.h + 36, e.mip ? e.m - e.h : 0); v.setUint32(e.h + 40, e.g - e.h); for (let q = e.h + 0x30; q < e.h + e.head.length; q += 4) if (v.getUint32(q) === 0x47494458) { v.setUint32(q + 8, e.t.id); break; } o.set(e.img, e.d); if (e.mip) o.set(e.mip, e.m); o.set(e.G, e.g); }
+  return o; }
 function decodeTex(t, face = 0) { // -> RGBA8
   if (t['_rgba' + face]) return t['_rgba' + face];
   const { w, h, fmt } = t, s = t.faces[face], o = new Uint8Array(w * h * 4); if (!s) return o.fill(255);
@@ -405,8 +435,10 @@ const M = {
 };
 function qmul(a, b) { return [a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1], a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0], a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3], a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2]]; }
 function eulerQ(e) { const h = (v, i) => { const q = [0, 0, 0, Math.cos(v / 2)]; q[i] = Math.sin(v / 2); return q; }; return qmul(qmul(h(e[2], 2), h(e[1], 1)), h(e[0], 0)); } // Rz*Ry*Rx
-function quatE(q) { const [x, y, z, w] = q, s = 2 * (w * y - z * x); return Math.abs(s) > .99999 ? [Math.atan2(2 * (x * w - y * z), 1 - 2 * (x * x + z * z)) , Math.sign(s) * Math.PI / 2, 0] : [Math.atan2(2 * (w * x + y * z), 1 - 2 * (x * x + y * y)), Math.asin(s), Math.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z))]; }
+function quatE(q) { const [x, y, z, w] = q, s = 2 * (w * y - z * x); return Math.abs(s) > .9999999 ? [Math.atan2(2 * (x * w - y * z), 1 - 2 * (x * x + z * z)) , Math.sign(s) * Math.PI / 2, 0] : [Math.atan2(2 * (w * x + y * z), 1 - 2 * (x * x + y * y)), Math.atan2(s, Math.hypot(1 - 2 * (y * y + z * z), 2 * (w * z + x * y))), Math.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z))]; }
 function worldMats(bones) { const o = []; const f = i => o[i] || (o[i] = bones[i].parent < 0 ? M.trs(bones[i].t, bones[i].q, bones[i].s) : M.mul(f(bones[i].parent), M.trs(bones[i].t, bones[i].q, bones[i].s))); bones.forEach((_, i) => f(i)); return o; }
+// How strongly NU_reflectionParams.x adds the cube map, measured from game screenshots: 0.4 on the Shine Sprite and bells (A6081005), 0.1 on the white parts of the moving platforms (A6091005)
+const reflStrength = m => (m.flags >>> 16 & 255) === 9 ? .1 : .4;
 function hsv(h, s, v) { h = ((h % 360) + 360) % 360 / 60; const c = v * s, x = c * (1 - Math.abs(h % 2 - 1)), m = v - c, a = [[c, x, 0], [x, c, 0], [0, c, x], [0, x, c], [x, 0, c], [c, 0, x]][Math.floor(h)]; return a.map(k => k + m); }
 
 function detect(name, u8) {
@@ -414,6 +446,6 @@ function detect(name, u8) {
   if (m === 'NDP3' || m === 'NDWD') return 'nud'; if (['NTWU', 'NTP3', 'NTWD'].includes(m)) return n.includes('cube') ? 'cube' : 'nut'; if (m === 'VBN ' || m === ' NBV') return 'vbn'; if (m === 'OMO ') return 'omo'; if (m === 'LIGH') return u8.length >= 8 && !u8[7] && !u8[6] ? 'light2' : 'light'; if (m === 'XMB ') return 'xmb'; if (m === 'MTA4') return 'mta';
   if (td.decode(u8.subarray(6, 10)) === 'LVD1' || n.endsWith('.lvd')) return 'lvd'; if (u8[0] === 255 && u8[1] === 255 && !u8[2] && !u8[3]) return n.includes('light_set') ? 'lightset' : 'param'; return null;
 }
-const API = { R, parseNUD, parseNUT, decodeTex, parseVBN, parseOMO, poseAt, parseLIGH, parseLIGH2, bestMatch, parseMTA, mtaProp, mtaPat, textureNames, texKey, mtaVis, mtaFor, mtaMat, mtaHidden, mtaMeshes, matUV, matGain, layerUV, opaque, settle, diffuseColor, assignRoles, patchUV, writeNUD, parseParam, lightSet, lightDirFromEuler, parseXMB, parseLVD, detect, M, qmul, eulerQ, quatE, worldMats, hsv, hex, LIGHT_SETS, COLL_MAT, DUMMY, half };
+const API = { R, parseNUD, parseNUT, writeNUT, texCopy, makeMat, untile, surface, decodeTex, parseVBN, parseOMO, poseAt, parseLIGH, parseLIGH2, bestMatch, parseMTA, mtaProp, mtaPat, textureNames, matHash, matName, matShort, texKey, mtaVis, mtaFor, mtaMat, mtaHidden, mtaMeshes, matUV, matGain, layerUV, opaque, settle, diffuseColor, reflStrength, assignRoles, patchUV, writeNUD, parseParam, lightSet, lightDirFromEuler, parseXMB, parseLVD, detect, M, qmul, eulerQ, quatE, worldMats, hsv, hex, LIGHT_SETS, COLL_MAT, DUMMY, half };
 if (typeof module !== 'undefined') module.exports = API; G.S4 = API;
 })(typeof globalThis !== 'undefined' ? globalThis : this);
