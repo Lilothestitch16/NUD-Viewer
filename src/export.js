@@ -1,7 +1,7 @@
 // Exporters: SCN0, glTF/GLB, FBX 7.4 binary, COLLADA, Valve SMD, Wii BRRES (MDL0 v9 + TEX0 v1 + CHR0 v4).
 (function (G) {
 'use strict';
-const S = G.S4 || require('./formats.js'), SH = G.S4SH || require('./shadow.js'), KY = G.S4K || require('./keys.js'), M = S.M, te = new TextEncoder(), D = 180 / Math.PI;
+const S = G.S4 || require('./formats.js'), SH = G.S4SH || require('./shadow.js'), KY = G.S4K || require('./keys.js'), B4 = G.S4B || require('./bones.js'), M = S.M, te = new TextEncoder(), D = 180 / Math.PI;
 const idT = [0, 0, 0], idQ = [0, 0, 0, 1], idS = [1, 1, 1], n6 = x => +x.toFixed(6) || 0;
 let names = new Map(); const useNames = m => { names = m || new Map(); }, texName = id => names.get(id) || 'tex_' + S.hex(id), tag = (id, t) => { const n = texName(id); return new RegExp('_' + t + '(_|$)').test(n) ? n : n + '_' + t; }, safe = s => s.replace(/[^\w.-]/g, '_');
 
@@ -582,6 +582,7 @@ function rawFile(f) { // a sub-file saved on its own: data followed by its strin
 }
 // One .omo as tracks for a scene that may have been posed by another .omo: parts this one leaves alone are held at their own rest value.
 function animOf(sc, omo, step) {
+  if (sc.fix) omo = fixedOmo(sc, omo);
   const A = sampleAnim({ ...sc, omo }, step); if (!A || !A.tracks.length) return null; const hold = v => A.frames.map(() => v);
   S.poseAt(sc.vbn, omo, 0).forEach((p, i) => { const b = sc.bones[i], t0 = p.t.map(x => x * sc.scale), off = (a, c, e) => a.some((x, k) => Math.abs(x - c[k]) > e); let t = A.tracks.find(x => x.bone === i); const get = () => t || (A.tracks.push(t = { bone: i, T: null, Q: null, S: null, E: null }), t);
     if (!(t && t.T) && off(t0, b.t, 1e-5)) get().T = hold(t0); if (!(t && t.S) && off(p.s, b.s, 1e-6)) get().S = hold(p.s); if (!(t && t.Q) && off(p.q, b.q, 1e-6)) { get().Q = hold(p.q); t.E = hold(S.quatE(p.q).map(x => x * D)); } });
@@ -595,12 +596,27 @@ function bakeAnim(sc, A) {
 // Every bone gets a track. The ones the animation does not move hold the pose they have in the model
 function everyBone(sc, A) { const hold = v => A.frames.map(() => v), by = new Map(A.tracks.map(t => [t.bone, t])); return { ...A, tracks: sc.bones.map((b, i) => by.get(i) || { bone: i, T: hold(b.t), Q: hold(b.q), S: hold(b.s), E: hold(S.quatE(b.q).map(x => x * D)) }) }; }
 // Bones whose .vbn rotation is exactly (1, 1, 1) keep those numbers in the MDL0, and in the rest pose so do positions of (1, 1, 1). The CHR0 still moves and turns them as in the game.
-// Only bones that no mesh hangs on, itself or further down: a mesh moves with its bone, so in the rest pose the parts of a seagull would drift apart. sc.stored: all of them. A turn of 1 degree hardly shows, so a part that stands alone on the stage (a bell) keeps the rotation, but jointed parts do not
+// Only bones that no mesh hangs on, itself or further down: a mesh moves with its bone, so in the rest pose the parts of a seagull would drift apart. sc.stored: all of them, see storedBones. A turn of 1 degree hardly shows, so a part that stands alone on the stage (a bell) keeps the rotation, but jointed parts do not
 function keepOnes(sc) {
-  const raw = sc.vbn ? sc.vbn.bones : [], busy = new Set(); if (!sc.stored) for (const m of sc.meshes) for (const b of m.skinned && m.bi ? new Set(m.bi) : [m.bone]) for (let k = b, g = 0; k >= 0 && k !== undefined && g < 999; k = sc.bones[k] ? sc.bones[k].parent : -1, g++) busy.add(k);
+  if (sc.fix) return sc; if (sc.stored && sc.vbn) return storedBones(sc);
+  const raw = sc.vbn ? sc.vbn.bones : [], busy = new Set(); for (const m of sc.meshes) for (const b of m.skinned && m.bi ? new Set(m.bi) : [m.bone]) for (let k = b, g = 0; k >= 0 && k !== undefined && g < 999; k = sc.bones[k] ? sc.bones[k].parent : -1, g++) busy.add(k);
   const deep = i => { let n = 0; for (let k = i; k >= 0 && n < 999; k = sc.bones[k].parent) n++; return n; }, joint = i => busy.has(i) && (deep(i) > 3 || sc.bones.some((b, k) => b.parent === i && busy.has(k))); // a wing or a bird's body, not a bell that hangs on the stage by itself
   const one = i => !joint(i) && raw[i] && raw[i].r && raw[i].r.every(x => Math.abs(x - 1) < 1e-6); const at = i => !busy.has(i) && sc.atRest && raw[i] && raw[i].t0 && sc.bones[i].t.every(x => !x); if (!raw.some((_, i) => one(i) || at(i))) return sc;
   const q = S.eulerQ([1 / D, 1 / D, 1 / D]), bones = sc.bones.map((b, i) => one(i) || at(i) ? { ...b, q: one(i) ? q : b.q, t: at(i) ? raw[i].t0.map(x => x * (sc.scale || 1)) : b.t } : b), world = S.worldMats(bones); return { ...sc, bones: bones.map((b, i) => ({ ...b, world: world[i] })) };
+}
+// Every bone stands where the .vbn stores it, (1, 1, 1) included, and still no mesh moves. Bone i is off by C[i] = (its real rest place)^-1 * (its stored place).
+// The vertices on it get the opposite, C[i]^-1, and so does the animation: each local pose L becomes C[parent]^-1 * L * C[i]. Model and CHR0 belong together then.
+function storedBones(sc) {
+  const raw = sc.vbn.bones, k = sc.scale || 1, one = S.eulerQ([1 / D, 1 / D, 1 / D]), clean = S.poseAt(sc.vbn, null, 0), kept = clean.map((b, i) => ({ ...b, t: S.storedT(raw[i]).slice(), q: raw[i].r && raw[i].r.every(x => Math.abs(x - 1) < 1e-6) ? one : b.q }));
+  const A = S.worldMats(clean), B = S.worldMats(kept), C = A.map((w, i) => M.mul(M.inv(w), B[i])), still = C.map(m => m.every((x, j) => Math.abs(x - (j % 5 ? 0 : 1)) < 1e-9)), big = kept.map(b => ({ ...b, t: b.t.map(x => x * k) })), W = S.worldMats(big);
+  const meshes = sc.meshes.map(m => { if (m.skinned || !(m.bone >= 0) || still[m.bone] !== false) return m; const X = M.inv(C[m.bone]); for (const j of [12, 13, 14]) X[j] *= k; const turn = (v, n) => { if (!v) return v; const o = v.slice(); for (let i = 0; i + 2 < v.length; i += n) M.dir(X, [v[i], v[i + 1], v[i + 2]]).forEach((x, c) => { o[i + c] = x; }); return o; }, pos = m.pos.slice(); for (let i = 0; i < pos.length; i += 3) M.pt(X, [m.pos[i], m.pos[i + 1], m.pos[i + 2]]).forEach((x, c) => { pos[i + c] = x; });
+    const n = a => a ? a.length / m.nv : 3; return { ...m, pos, nrm: turn(m.nrm, 3), tan: turn(m.tan, n(m.tan)), bit: turn(m.bit, n(m.bit)) }; });
+  return { ...sc, meshes, bones: sc.bones.map((b, i) => ({ ...b, ...(big[i] ? { t: big[i].t, q: big[i].q, s: big[i].s, world: W[i] } : {}) })), fix: { C, still, clean } };
+}
+function fixedOmo(sc, omo) { // the animation for storedBones: same frames, but every pose corrected
+  const { C, still, clean } = sc.fix, B = sc.vbn.bones, inv = C.map(M.inv), qOf = m => B4.split(m).q, qC = C.map(qOf), qI = inv.map(qOf), by = new Map(omo.nodes.map(n => [n.hash, n])), hit = i => !still[i] || B[i].parent >= 0 && !still[B[i].parent], own = new Set();
+  const nodes = B.flatMap((b, i) => { const src = by.get(b.hash); if (!hit(i)) return []; own.add(b.hash); return [{ hash: b.hash, hasT: true, hasR: true, hasS: !!(src && src.hasS), src, i }]; });
+  return { ...omo, nodes: [...omo.nodes.filter(n => !own.has(n.hash)), ...nodes], sample: (n, f) => { if (n.i === undefined) return omo.sample(n, f); const i = n.i, p = B[i].parent, v = n.src ? omo.sample(n.src, f) : {}, c = clean[i], t = v.t || c.t, s = v.s || c.s, l = v.q ? Math.hypot(...v.q) || 1 : 1, q = v.q ? v.q.map(x => x / l) : c.q; let m = M.mul(M.trs(t, q, s), C[i]), r = S.qmul(q, qC[i]); if (p >= 0) { m = M.mul(inv[p], m); r = S.qmul(qI[p], r); } return { t: [m[12], m[13], m[14]], q: r, s: s.slice() }; } };
 }
 function brres(sc, o = {}) {
   sc = visBones(keepOnes(sc));
