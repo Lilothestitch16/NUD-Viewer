@@ -82,13 +82,30 @@ function buildScene(st, o = {}) {
     meshes.push({ name: nm, group: mi, groupName: safe(m.name || 'mesh' + mi), bone, skinned, mat: k, nv: n, pos, nrm, col, light, tilt, uv: p.uv.length ? p.uv : [new Float32Array(n * 2)], idx: p.idx, bi: p.bi, bw: p.bw, tan: p.hasTan ? p.tan : null, bit: p.bit });
   }));
   const T = new Map(); for (const m of mats) for (const t of m.src.textures) { const x = tex.get(t.id); if (x && !T.has(t.id)) T.set(t.id, x); } if (o.keepMats) for (const m of mats) for (const l of m.live) if (l.pat) for (const id of [l.pat.tex, ...l.pat.keys.map(k => k.tex)]) { const x = tex.get(id); if (x && !x.cube && !T.has(id)) T.set(id, x); }
-  return { bones: bones.map((b, i) => ({ name: safe(b.name), parent: b.parent, hash: b.hash, ...pose[i], world: world[i], bindInv: vbn ? (() => { const m = vbn.inv[i].slice(); m[12] *= scale; m[13] *= scale; m[14] *= scale; return m; })() : M.id() })), meshes, mats, tex: T, omo, vbn, scale, bake: o.bake || false, set: o.set || 0, anim: null, mtas: o.keepMats && (st.mtas || (st.mta ? [{ name: 'model', mta: st.mta }] : [])) || [], nud };
+  return { bones: bones.map((b, i) => ({ name: safe(b.name), parent: b.parent, hash: b.hash, ...pose[i], world: world[i], bindInv: vbn ? (() => { const m = vbn.inv[i].slice(); m[12] *= scale; m[13] *= scale; m[14] *= scale; return m; })() : M.id() })), meshes, mats, tex: T, omo, vbn, scale, atRest: !omo || !!o.tpose, bake: o.bake || false, set: o.set || 0, anim: null, mtas: o.keepMats && (st.mtas || (st.mta ? [{ name: 'model', mta: st.mta }] : [])) || [], nud };
+}
+// ---- Euler filter. The same rotation can be written with many sets of angles: 360 degrees more, or the other way round (x + 180, 180 - y, z + 180).
+// A CHR0 blends between angles, so each key has to use the set that continues the last one. This follows the animation frame by frame, not only from key to key: a part that turns
+// 18 degrees per frame is 180 degrees further after 10 frames, and then nobody can tell which way it went.
+function eulerFilter(Q) { // Q: a quaternion for every frame -> angles in degrees for every frame
+  const near = (e, p) => { const lock = 90 - Math.abs(e[1]) < 1e-3; /* straight up or down only x and z together count: keep z */ if (lock) { const s = Math.sign(e[1]), d = e[0] - s * e[2]; e = [d + s * p[2], e[1], p[2]]; } const wrap = a => a.map((x, i) => x + 360 * Math.round((p[i] - x) / 360)), a = wrap(e), b = wrap([e[0] + 180, 180 - e[1], e[2] + 180]), d = v => v.reduce((t, x, i) => t + Math.abs(x - p[i]), 0); return d(b) < d(a) ? b : a; };
+  const raw = Q.map(q => S.quatE(q).map(x => x * D)), run = e0 => { let p = e0, sum = 0, top = 0; const E = raw.map((e, i) => { if (i) { const n = near(e, p); sum += n.reduce((t, x, k) => t + Math.abs(x - p[k]), 0); p = n; } top = Math.max(top, ...p.map(Math.abs)); return p; }); return { E, cost: sum + top * .01 + e0.reduce((t, x) => t + Math.abs(x), 0) * .01 }; };
+  const e = raw[0], w = v => v - 360 * Math.round(v / 360), a = run(e), b = run([w(e[0] + 180), w(180 - e[1]), w(e[2] + 180)]); return (b.cost < a.cost - 1e-6 ? b : a).E;
+}
+// Keys for such a curve: the ones at `frames`, and more wherever the blended angles would be over `tol` degrees off the real rotation. -> { fmt, ax, before, after, added }
+function eulerKeys(E, Q, frames, tol = .25) {
+  const N = E.length, slope = f => { const a = Math.max(0, f - 1), b = Math.min(N - 1, f + 1); return E[f].map((_, c) => (E[b][c] - E[a][c]) / (b - a || 1)); }, off = (q, r) => { const l = Math.hypot(...q) || 1; return 2 * Math.acos(Math.min(1, Math.abs(q.reduce((t, x, i) => t + x * r[i], 0)) / l)) * D; };
+  const at = (a, ma, b, mb, f) => { const h = b - a, t = (f - a) / h, u = t * t, v = u * t; return E[a].map((x, c) => (2 * v - 3 * u + 1) * x + (v - 2 * u + t) * h * ma[c] + (3 * u - 2 * v) * E[b][c] + (v - u) * h * mb[c]); };
+  let before = 0, after = 0; const F = [frames[0]], seg = (a, b, first) => { let w = 0, k = -1; const ma = slope(a), mb = slope(b); for (let f = a + 1; f < b; f++) { const e = off(S.eulerQ(at(a, ma, b, mb, f).map(x => x / D)), Q[f]); if (e > w) { w = e; k = f; } } if (first) before = Math.max(before, w); if (w > tol) { k = Math.max(a + 1, Math.min(b - 1, k)); seg(a, k); seg(k, b); } else { after = Math.max(after, w); F.push(b); } };
+  for (let i = 1; i < frames.length; i++) seg(frames[i - 1], frames[i], true); const m = F.map(slope);
+  return { fmt: 3, before, after, added: F.length - frames.length, ax: [0, 1, 2].map(c => { const v = F.map(f => E[f][c]); return Math.max(...v) - Math.min(...v) < 1e-5 && m.every(x => Math.abs(x[c]) < 1e-6) ? { c: v[0] } : { f: F, v, m: m.map(x => x[c]) }; }) };
 }
 function sampleAnim(sc, step) { // per-bone TRS tracks for every animated bone
   const { omo, vbn } = sc; if (!omo || !vbn) return null; const fr = []; for (let f = 0; f < omo.frames; f += step) fr.push(f); if (fr[fr.length - 1] !== omo.frames - 1) fr.push(omo.frames - 1);
   const tr = []; for (const o of omo.nodes) { const b = vbn.bones.findIndex(x => x.hash === o.hash); if (b < 0) continue; const t = { bone: b, T: o.hasT ? [] : null, Q: o.hasR ? [] : null, S: o.hasS ? [] : null, E: null }; let pq = null;
     for (const f of fr) { const v = omo.sample(o, f); if (t.T) t.T.push(v.t.map(x => x * sc.scale)); if (t.Q) { let q = v.q; const l = Math.hypot(...q) || 1; q = q.map(x => x / l); if (pq && q.reduce((s, x, i) => s + x * pq[i], 0) < 0) q = q.map(x => -x); t.Q.push(pq = q); } if (t.S) t.S.push(v.s); }
-    if (t.Q) { let pe = null; t.E = t.Q.map(q => { const e = S.quatE(q).map(x => x * D); if (pe) { const wrap = a => a.map((x, i) => x + 360 * Math.round((pe[i] - x) / 360)), alt = wrap([e[0] + 180, 180 - e[1], e[2] + 180]), b1 = wrap(e), d = a => a.reduce((s, x, i) => s + Math.abs(x - pe[i]), 0); pe = d(alt) < d(b1) ? alt : b1; } else pe = e; return pe; }); }
+    if (t.Q && sc.euler) { const A = []; let p = null; for (let f = 0; f < omo.frames; f++) { let q = omo.sample(o, f).q; const l = Math.hypot(...q) || 1; q = q.map(x => x / l); if (p && q.reduce((s, x, i) => s + x * p[i], 0) < 0) q = q.map(x => -x); A.push(p = q); } const E = eulerFilter(A); t.E = fr.map(f => E[f]); if (step > 1) t.K = eulerKeys(E, A, fr); }
+    else if (t.Q) { let pe = null; t.E = t.Q.map(q => { const e = S.quatE(q).map(x => x * D); if (pe) { const wrap = a => a.map((x, i) => x + 360 * Math.round((pe[i] - x) / 360)), alt = wrap([e[0] + 180, 180 - e[1], e[2] + 180]), b1 = wrap(e), d = a => a.reduce((s, x, i) => s + Math.abs(x - pe[i]), 0); pe = d(alt) < d(b1) ? alt : b1; } else pe = e; return pe; }); }
     tr.push(t); }
   return { frames: fr, tracks: tr, total: omo.frames, step, fps: 60 };
 }
@@ -282,7 +299,7 @@ function texBrres(list, o = {}) {
 }
 
 // TEV programs. Each stage: colour a,b,c,d + scale, alpha a,b,c,d, texture map, konst selectors.
-const CC = { PREV: 0, APREV: 1, C0: 2, A0: 3, C2: 6, TEXC: 8, TEXA: 9, RASC: 10, RASA: 11, ONE: 12, HALF: 13, KONST: 14, ZERO: 15 }, CA = { APREV: 0, A0: 1, TEXA: 4, RASA: 5, KONST: 6, ZERO: 7 };
+const CC = { PREV: 0, APREV: 1, C0: 2, A0: 3, C2: 6, A2: 7, TEXC: 8, TEXA: 9, RASC: 10, RASA: 11, ONE: 12, HALF: 13, KONST: 14, ZERO: 15 }, CA = { APREV: 0, A0: 1, TEXA: 4, RASA: 5, KONST: 6, ZERO: 7 };
 // The NU_ properties of a material map onto the Wii like this:
 //   NU_diffuseColor      K1, multiplied into the vertex light (values over 1 become stage scales)
 //   NU_finalColorGain    K2, its own stage
@@ -299,8 +316,9 @@ function tevSetup(sc, m, meshes) { // picks konstants, scales and which stages a
   const S1 = pow2(Math.max(...dc.slice(0, 3))); let half = Math.max(.25, Math.min(2, 2 ** Math.ceil(Math.log2(Math.max(peak, 1e-6)) - 1e-6))); while (S1 * half < 1) half *= 2; while (S1 * half > 16) half /= 2;
   let over = 0, count = 0; for (const q of meshes) for (let i = 0; i < q.light.length; i += 4) { count++; if (Math.max(q.light[i] * dc[0], q.light[i + 1] * dc[1], q.light[i + 2] * dc[2]) > 2.02) over++; }
   const T = S1 * half, s1 = T > 8 || over > count * .02 ? 4 : Math.min(2, T), /* values between stages stop at 1, so bright materials get their scale after the texture */ gs = g ? pow2(gMax) : 1, str = Math.max(0, Math.min(2, np[0])), bs = str > 1 ? 2 : 1, b8 = v => Math.max(0, Math.min(255, Math.round(v * 255)));
-  Object.assign(m, { vtxRange: half, lightScale: T / s1, texScale: s1, gain: !!g, gainScale: Math.min(4, gs), strength: str, bumpRange: bs, bend: np[0] * np[2] || 0 }); const rs = S.reflStrength(m.src), rf = b8(m.refl * rs), gk = m.gainScale;
+  Object.assign(m, { vtxRange: half, lightScale: T / s1, texScale: s1, gain: !!g, gainScale: Math.min(4, gs), strength: str, bumpRange: bs, bend: S.bendOf(m.src) }); const rs = S.reflStrength(m.src), rf = b8(m.refl * rs), gk = m.gainScale;
   m.k = [[rf, rf, rf, 255], [...dc.slice(0, 3).map(v => b8(v / S1)), 255], (g || [1, 1, 1, 1]).map(v => b8(v / gk)), [b8(str / bs), 0, 0, 255]];
+  if (m.ink) m.k[1] = [128, 128, 128, 255]; // a flat shadow on the water: half as bright, and tevFor's caller doubles its opacity
   m.mul = [2, 4].includes(sc.multiply) ? sc.multiply : 0; // export option: every shader ends with the TEV scale x2 or x4
   m.kNote = [m.cube ? `reflection amount (NU_reflectionParams.x = ${n6(m.refl)} * ${rs}${m.refl * rs > 1 ? ', capped at 1' : ''})` : 'unused', `NU_diffuseColor (${dc.slice(0, 3).map(n6).join(', ')}) / ${S1}`, g ? `NU_finalColorGain (${g.map(n6).join(', ')}) / ${gk}` : 'unused', m.normal ? `NU_normalParams.x (${n6(np[0])}${np[0] > 2 ? ', capped at 2' : ''}) / ${bs}, bump strength` : 'unused'];
 }
@@ -314,17 +332,28 @@ function tevFor(m) { // material -> list of TEV stages. dst: 0 prev, 1 c0, 2 c1
     add({ tex: m.nrmLayer, c: [CC.TEXA, CC.TEXC, CC.C2, CC.PREV], cb: 2, tsw: 3, note: 'bump, up: mix(1 - ny, ny, light change along the bitangent)' });
     add({ c: [CC.HALF, CC.PREV, CC.KONST, CC.ZERO], k: 0x13, dst: 1, note: 'NU_normalParams.x: bump strength' });
   }
+  // Textures bent by the normal map (indirect) are read as early as possible. BrawlBox 0.77 saves the indirect setting of stage n in register 0x10 + 2n instead of 0x10 + n:
+  // right for stage 0, but from stage 8 on it hits 0x20, the screen's clip area, and everything the game draws afterwards is cut off. So no such stage may come after stage 7.
+  const hasNrm = m.nrmLayer !== undefined, early = hasNrm && m.diffuse && !m.blend2 && !!(m.bend || m.still), envEarly = m.bump && hasNrm && m.envLayer !== undefined;
+  const texNote = m.still ? 'diffuse. The normal map is attached, but indirect matrix 0 is 0, so it bends nothing' : 'diffuse, bent by the normal map (indirect)';
+  if (early) add({ tex: 0, c: [CC.ZERO, CC.ZERO, CC.ZERO, CC.TEXC], a: [CA.ZERO, CA.TEXA, CA.RASA, CA.ZERO], ras: 1, ind: 0x230, note: texNote });
+  if (envEarly) add({ tex: m.envLayer, c: [CC.ZERO, CC.TEXC, CC.KONST, CC.ZERO], k: 0x0C, dst: 3, ind: 0x430, note: 'reflection, rippled by the normal map' });
   add({ c: [CC.ZERO, CC.RASC, CC.KONST, CC.ZERO], cs: SCALE[m.lightScale], k: 0x0D, ras: 1, dst: 2, note: 'vertex light * NU_diffuseColor' });
   if (m.bump) add({ c: [CC.ZERO, C1, CC.C0, CC.ZERO], cs: 1, dst: 2, note: 'light * bump' });
-  const bend = m.nrmLayer !== undefined && m.bend, i0 = bend ? 0x230 : 0, sc = SCALE[m.texScale];
+  const bend = m.nrmLayer !== undefined && m.bend, i0 = bend || m.still ? 0x230 : 0, sc = SCALE[m.texScale];
   const over = [CA.TEXA, CA.ZERO, CA.APREV, CA.APREV], own = [CA.ZERO, CA.ZERO, CA.ZERO, CA.TEXA];
   if (m.blend2 && m.lay) { const [a, b] = m.lay === 1 ? [1, 0] : [0, 1], mu = m.lay === 3; add({ tex: a, c: [CC.ZERO, CC.ZERO, CC.ZERO, CC.TEXC], a: own, note: a ? 'second texture' : 'diffuse' }); add(mu ? { tex: b, c: [CC.ZERO, CC.PREV, CC.TEXC, CC.ZERO], a: [CA.ZERO, CA.APREV, CA.TEXA, CA.ZERO], note: 'times the second texture' } : { tex: b, c: [CC.PREV, CC.TEXC, CC.TEXA, CC.ZERO], a: m.lay === 1 ? over : KEEP, note: (b ? 'second texture' : 'diffuse') + ' on top, by its own alpha' }); add({ c: [CC.ZERO, CC.PREV, C1, CC.ZERO], cs: sc, a: [CA.ZERO, CA.APREV, CA.RASA, CA.ZERO], ras: 1, note: 'texture * light' }); }
   else if (m.blend2) { add({ tex: 1, c: [CC.ZERO, CC.ZERO, CC.ZERO, CC.TEXC], a: [CA.ZERO, CA.TEXA, CA.RASA, CA.ZERO], ras: 1, dst: 1, note: 'second texture, and how much of it shows: its alpha * vertex alpha' }); add({ tex: 0, c: [CC.TEXC, CC.C0, CC.APREV, CC.ZERO], a: own, ind: i0, note: 'painted over the diffuse, which keeps its own alpha' }); add({ c: [CC.ZERO, CC.PREV, C1, CC.ZERO], cs: sc, note: 'texture * light' }); }
-  else add(m.diffuse ? { tex: 0, c: [CC.ZERO, CC.TEXC, C1, CC.ZERO], cs: sc, a: [CA.ZERO, CA.TEXA, CA.RASA, CA.ZERO], ras: 1, ind: i0, note: bend ? 'diffuse, bent by the normal map (indirect) * light' : 'diffuse * light' } : { c: [CC.ZERO, CC.ZERO, CC.ZERO, C1], cs: sc, a: [CA.ZERO, CA.ZERO, CA.ZERO, CA.RASA], ras: 1, note: 'light' });
+  else if (early) add({ c: [CC.ZERO, CC.PREV, C1, CC.ZERO], cs: sc, note: 'texture * light' });
+  else add(m.diffuse ? { tex: 0, c: [CC.ZERO, CC.TEXC, C1, CC.ZERO], cs: sc, a: [CA.ZERO, CA.TEXA, CA.RASA, CA.ZERO], ras: 1, note: 'diffuse * light' } : { c: [CC.ZERO, CC.ZERO, CC.ZERO, C1], cs: sc, a: [CA.ZERO, CA.ZERO, CA.ZERO, CA.RASA], ras: 1, note: 'light' });
   if (m.gain) add({ c: [CC.ZERO, CC.PREV, CC.KONST, CC.ZERO], cs: SCALE[m.gainScale], a: [CA.ZERO, CA.APREV, CA.KONST, CA.ZERO], as: SCALE[m.gainScale], k: 0x0E, ka: 0x1E, note: 'NU_finalColorGain' });
-  if (m.envLayer !== undefined && m.shine) { add({ tex: m.envLayer, c: [CC.ZERO, CC.TEXC, CC.APREV, CC.ZERO], dst: 3, ind: m.nrmLayer !== undefined ? 0x430 : 0, note: 'reflection, where the alpha of the diffuse texture lets it shine' }); add({ c: [CC.ZERO, CC.C2, CC.KONST, CC.PREV], k: 0x0C, note: 'plus the reflection' }); }
+  if (envEarly) add(m.shine ? { c: [CC.ZERO, CC.C2, CC.APREV, CC.PREV], note: 'plus the reflection, where the alpha of the diffuse texture lets it shine' } : { c: [CC.C2, CC.ZERO, CC.ZERO, CC.PREV], note: 'plus the reflection' });
+  else if (m.envLayer !== undefined && m.shine) { add({ tex: m.envLayer, c: [CC.ZERO, CC.TEXC, CC.APREV, CC.ZERO], dst: 3, ind: m.nrmLayer !== undefined ? 0x430 : 0, note: 'reflection, where the alpha of the diffuse texture lets it shine' }); add({ c: [CC.ZERO, CC.C2, CC.KONST, CC.PREV], k: 0x0C, note: 'plus the reflection' }); }
   else if (m.envLayer !== undefined) add({ tex: m.envLayer, c: [CC.ZERO, CC.TEXC, CC.KONST, CC.PREV], k: 0x0C, ind: m.nrmLayer !== undefined ? 0x430 : 0, note: m.nrmLayer !== undefined ? 'reflection, rippled by the normal map' : 'reflection' });
   if (m.mul) add({ c: [CC.ZERO, CC.ZERO, CC.ZERO, CC.PREV], cs: SCALE[m.mul], note: `shader multiplier x${m.mul}` });
+  // Brawl never runs the last stage of a material in a model whose name starts with gr2_: it keeps that stage for fading the stage to one colour (Final Smash). Its own models end with
+  // this stage for that. Without it the game drops a stage the material needs, and a two-stage material like the shore foam is not drawn at all. It changes nothing by itself: register 2 is 0.
+  if (st.length > 1) add({ c: [CC.PREV, CC.C2, CC.A2, CC.ZERO], a: [CA.APREV, CA.ZERO, CA.ZERO, CA.ZERO], spare: true, note: 'Brawl\'s fade stage. The game skips the last stage in models named gr2_' });
   return st;
 }
 function writeShader(w, st, idx, mdlRel, nTex, nrm) { // 0x200-byte SHDR block holding BP display lists
@@ -386,10 +415,11 @@ function mdl0(sc, name, mode = 'best') { // mode: 'best' or 'basic' strips, 'off
     if (m.shadow) m.layers.push({ t: { wrapS: 3, wrapT: 3 }, name: 'TShadow1', env: true, shadow: true });
     if (m.diffuse) m.layers.push({ t: m.diffuse, name: texName(m.diffuse.id), uv: 0, key: 'NU_colorSamplerUV' }); if (m.blend2) m.layers.push({ t: m.blend2, name: texName(m.blend2.id), uv: 1, key: S.layerUV(P) });
     const nt = m.normal && sc.tex.get(m.normal.id), env = m.cube && sc.tex.has(m.cube.id); m.bump = !!(nt && m.src.lit && m.strength && mine.length && mine.every(q => q.tilt));
-    if (nt && (m.bump || env || (m.bend && m.diffuse))) { m.nrmLayer = m.layers.length; m.layers.push({ t: m.normal, name: m.bump ? tag(m.normal.id, 'nrm') : texName(m.normal.id) + '_ind', uv: 0, key: P.NU_normalSamplerAUV ? 'NU_normalSamplerAUV' : 'NU_colorSamplerUV', ind: m.bump ? 2 : 1 }); }
+    m.still = !!(nt && !m.bump && !env && !m.bend); // the game shows no effect of this normal map: it is exported all the same, with an indirect matrix of 0
+    if (nt) { m.nrmLayer = m.layers.length; m.layers.push({ t: m.normal, name: m.bump ? tag(m.normal.id, 'nrm') : texName(m.normal.id) + '_ind', uv: 0, key: P.NU_normalSamplerAUV ? 'NU_normalSamplerAUV' : 'NU_colorSamplerUV', ind: m.bump ? 2 : 1 }); }
     m.shine = !!(env && m.diffuse && sc.tex.get(m.diffuse.id) && !S.opaque(sc.tex.get(m.diffuse.id))); if (env) { m.envLayer = m.layers.length; m.layers.push({ t: m.cube, name: tag(m.cube.id, 'env'), env: true }); }
     if (m.nrmLayer !== undefined) { const d = m.diffuse && sc.tex.get(m.diffuse.id), e = m.strength * .25 * 64 / 128; m.indMtx = [d ? [-m.bend * d.w / 128, -m.bend * d.h / 128] : [0, 0], [e, -e]]; }
-    m.layers.forEach(l => { if (l.key) l.p = S.matUV(m.src, P, l.key, null, 0); }); m.tev = tevFor(m); m.layers.forEach((l, k) => { if (!texUse.has(l.name)) texUse.set(l.name, []); texUse.get(l.name).push([i, k]); });
+    m.layers.forEach(l => { if (l.key) l.p = S.matUV(m.src, P, l.key, null, 0); }); m.tev = tevFor(m); if (m.ink) for (const q of m.tev) if (q.a[1] === CA.TEXA && q.a[2] === CA.RASA) q.as = 1; m.layers.forEach((l, k) => { if (!texUse.has(l.name)) texUse.set(l.name, []); texUse.get(l.name).push([i, k]); });
   });
   const shKey = [], shIx = mats.map(m => { const k = JSON.stringify([m.tev, m.layers.length, m.nrmLayer]); let i = shKey.indexOf(k); if (i < 0) { i = shKey.length; shKey.push(k); } return i; });
   const minmax = (d, n) => { const a = Array(n).fill(Infinity), b = Array(n).fill(-Infinity); d.forEach((v, i) => { a[i % n] = Math.min(a[i % n], v); b[i % n] = Math.max(b[i % n], v); }); return [a, b]; };
@@ -416,7 +446,7 @@ function mdl0(sc, name, mode = 'best') { // mode: 'best' or 'basic' strips, 'off
   const dDef = put(0, defs), dBone = put(1, sc.bones.map(b => b.name)), dV = put(2, on.map(n => n + '_pos')), dN = put(3, on.map(n => n + '_nrm')), colN = [...on.map(n => n + '_col'), ...objs.flatMap((o, i) => o.pal2 ? [on[i] + '_col2'] : [])], dC = put(4, colN), dU = put(5, uvN), dM = put(6, mn), dS = put(7, mn), dO = put(8, on), tn = [...texUse.keys()].sort(), dT = put(9, tn);
   const tl = tn.map((n, i) => { dT.set(i, w.p); const at = w.p, l = texUse.get(n); w.u32(l.length); return { at, l: l.map(x => { const p = w.p; w.u32(0).u32(0); return [p, x]; }) }; });
   // definitions
-  dDef.set(0, w.p); sc.bones.forEach((b, i) => w.u8(2).u16(i).u16(b.parent < 0 ? 0 : b.parent)); w.u8(1); let di = 1; for (const l of [opa, xlu]) if (l.length) { dDef.set(di++, w.p); (l === xlu ? l : l.sort((a, b) => objs[a].m.mat - objs[b].m.mat)).forEach(i => w.u8(4).u16(objs[i].m.mat).u16(i).u16(objs[i].m.visBone ?? objs[i].m.bone).u8(0)); w.u8(1); } w.align(4);
+  dDef.set(0, w.p); sc.bones.forEach((b, i) => w.u8(2).u16(i).u16(b.parent < 0 ? 0 : b.parent)); w.u8(1); let di = 1; for (const l of [opa, xlu]) if (l.length) { dDef.set(di++, w.p); (l === xlu ? l : l.sort((a, b) => objs[a].m.mat - objs[b].m.mat)).forEach(i => w.u8(4).u16(objs[i].m.mat).u16(i).u16(objs[i].m.visBone ?? objs[i].m.bone).u8(objs[i].m.prio || 0)); w.u8(1); } w.align(4);
   // bones
   const b0 = w.p, BS = 0xD0, bAt = i => b0 + i * BS; bones.forEach((b, i) => { const at = w.p, kids = bones.map((c, k) => c.parent === i ? k : -1).filter(k => k >= 0), sib = bones.map((c, k) => c.parent === b.parent ? k : -1).filter(k => k >= 0), si = sib.indexOf(i), geo = sc.meshes.some(m => m.bone === i), e = S.quatE(b.q).map(x => n6(x * D)), z = v => v.every(x => Math.abs(x) < 1e-9), one = z(b.s.map(x => x - 1)); dBone.set(i, at);
     const fl = 0x100 | (geo ? 0x200 : 0) | (z(b.t) ? 2 : 0) | (z(e) ? 4 : 0) | (one ? 8 : 0) | 0x10 | (z(b.t) && z(e) && one ? 1 : 0), rel = k => k === undefined ? 0 : bAt(k) - at, bx = isFinite(bb[i][0][0]) ? bb[i] : [[0, 0, 0], [0, 0, 0]], row = m => [0, 1, 2].flatMap(q => [m[q], m[4 + q], m[8 + q], m[12 + q]]);
@@ -429,7 +459,7 @@ function mdl0(sc, name, mode = 'best') { // mode: 'best' or 'basic' strips, 'off
     // The colour is only enabled for materials that take light, so the vertex colours of the others show as they are.
     w.u32(0x3F).u32(0xFFFFFFFF).u32(0xFFFFFFFF).u32(live ? 0x703 : 0x701).u32(0x701).u32(m.bump ? 0x3F : 0xF).u32(0x000000FF).u32(0).u32(m.bump ? 0x701 : 0).u32(0); const wr = v => v === 1 ? 1 : v === 2 ? 2 : 0;
     refAt[i] = []; m.layers.forEach((l, k) => { const q = w.p; refAt[i].push(q); r.sref(l.name, q); w.u32(0).u32(0).u32(0).u32(k).u32(k).u32(l.env ? 0 : wr(l.t.wrapS)).u32(l.env ? 0 : wr(l.t.wrapT)).u32(sc.noMips ? 1 : 5 /* min filter: linear, or linear between mipmaps too */).u32(1).f32(0).u32(0).u32(0); });
-    if (m.shadow) { w.align(4); const u = w.p; w.at(dlP - 4, u - at); w.u32(0x48); const g = r.dict(['shadow']); g.set(0, w.p); const e = w.p; w.u32(0x1C).u32(0x18).u32(1).u32(0); r.sref('shadow', e); w.u32(0).u32(1); } // user data "shadow" = 1, as BrawlLib writes it for shadow materials
+    if (m.shadow) { w.align(4); const u = w.p; w.at(dlP - 4, u - at); w.u32(0x48); const g = r.dict(['shadow']); g.set(0, w.p); const e = w.p; w.u32(0x1C).u32(0x18).u32(1).u32(0); r.sref('shadow', e); w.u32(0).u32(0); } // user data "shadow" = the texture slot, counted from 0, that the game draws the fighters' shadows into. A slot without a texture makes it draw over address 0 of the console's memory, and it crashes
     A32(); const dl = w.p; w.at(dlP, dl - at); const bp = (q, v) => w.u8(0x61).u8(q).u8(v >> 16).u8(v >> 8).u8(v), add = s.dst === 2; m.alphaTest = at0; m.state = `blend: ${xl ? add ? 'src alpha + one (additive)' : 'src alpha, 1 - src alpha' : 'off'}; alpha test: ${test ? '> ' + at0 : 'off'}; depth write: ${s.zWrite ? 'on' : 'off'}; cull: ${s.cull === 0 || s.cull === 1 ? 'none' : 'back faces'}`;
     bp(0xF3, test ? (4 | 7 << 3) << 16 | at0 : 0x3F0000); bp(0x40, s.zWrite ? 0x17 : 0x07); bp(0xFE, 0x00FFE3); bp(0x41, xl ? 0x34A0 & ~0x7E0 | 1 | 4 << 8 | (add ? 1 : 5) << 5 : 0x34A0); bp(0x42, 0); w.zero(dl + 0x20 - w.p);
     for (const q of [0xE2, 0xE4, 0xE6]) { bp(q, 0); bp(q + 1, 0); bp(q + 1, 0); bp(q + 1, 0); } w.zero(dl + 0x60 - w.p); for (let k = 0; k < 4; k++) { const K = m.k[k]; bp(0xE0 + k * 2, 0x800000 | K[3] << 12 | K[0]); bp(0xE1 + k * 2, 0x800000 | K[1] << 12 | K[2]); } w.zero(dl + 0xA0 - w.p); bp(0x25, 0); bp(0x26, 0); if (m.indMtx) m.indMtx.forEach(([x, y], k) => { if (k) w.zero(dl + 0xC0 - w.p); const e = Math.max(0, Math.ceil(Math.log2(Math.max(Math.abs(x), Math.abs(y), 1e-6)) + .002)), z = 17 + e, q = v => Math.round(v / 2 ** e * 1024) & 0x7FF, r = 6 + k * 3; bp(r, q(x) | (z & 3) << 22); bp(r + 1, q(y) << 11 | (z >> 2 & 3) << 22); bp(r + 2, (z >> 4 & 3) << 22); }); w.zero(dl + 0xE0 - w.p);
@@ -513,7 +543,7 @@ function normalTex(t, kind) { // normal map as data the TEV can use. 1: IA8 for 
   const data = new Uint8Array(levels.reduce((s, d) => s + d.length, 0)); let p = 0; for (const d of levels) { data.set(d, p); p += d.length; } return { fmt: kind === 2 ? WII.RGBA8 : WII.IA8, levels: levels.length, data, w: t.w, h: t.h };
 }
 function chr0(sc, name, A = sc.anim, rep = null) {
-  const o = sc.keys, P = o && (o.reduce || o.pack) ? KY.tidy(sc, A, o) : null; if (P) { A = { ...A, tracks: P.tracks }; if (rep) rep.push(P); }
+  const o = sc.keys, P = o && (o.reduce || o.pack) ? KY.tidy(sc, A, o) : null; if (!P) A = { ...A, tracks: A.tracks.map(t => t.K ? { ...t, E: t.K } : t) }; if (P) { A = { ...A, tracks: P.tracks }; if (rep) rep.push(P); }
   const r = new Res(), w = r.w; w.str('CHR0').u32(0).u32(4).u32(0).u32(0x28); r.sref(name, 0); w.u32(0).u16(A.total).u16(A.tracks.length).u32(+!!sc.loop).u32(0); const nm = A.tracks.map(t => sc.bones[t.bone].name), d = r.dict(nm);
   A.tracks.forEach((t, i) => { w.align(4); const at = w.p; d.set(i, at); r.sref(nm[i], at); const cp = w.p; w.u32(0); let code = 0x3FE07F & ~2, late = [];
     const tk = (v, fixBit, iso) => { code &= ~iso; if (v.ax) { v.ax.forEach((x, c) => { if (x.c !== undefined) w.f32(x.c); else { code &= ~(1 << (fixBit + c)); late.push([w.p, x, v.fmt]); w.u32(0); } }); return; } for (let c = 0; c < 3; c++) { const a = v.map(x => x[c]), mn = Math.min(...a), mx = Math.max(...a); if (mx - mn < 1e-5) { w.f32(a[0]); } else { code &= ~(1 << (fixBit + c)); late.push([w.p, a]); w.u32(0); } } };
@@ -562,10 +592,15 @@ function bakeAnim(sc, A) {
   const hold = v => A.frames.map(() => v), by = new Map(A.tracks.map(t => [t.bone, t]));
   return { ...A, baked: true, tracks: sc.bones.map((b, i) => { const t = by.get(i) || {}; return { bone: i, T: t.T || hold(b.t), Q: t.Q || hold(b.q), S: t.S || hold(b.s), E: t.E || hold(S.quatE(b.q).map(x => x * D)) }; }) };
 }
-// Bones whose .vbn rotation is exactly (1, 1, 1) keep those numbers in the MDL0. Their position stays posed, and the CHR0 still turns them as in the game.
+// Every bone gets a track. The ones the animation does not move hold the pose they have in the model
+function everyBone(sc, A) { const hold = v => A.frames.map(() => v), by = new Map(A.tracks.map(t => [t.bone, t])); return { ...A, tracks: sc.bones.map((b, i) => by.get(i) || { bone: i, T: hold(b.t), Q: hold(b.q), S: hold(b.s), E: hold(S.quatE(b.q).map(x => x * D)) }) }; }
+// Bones whose .vbn rotation is exactly (1, 1, 1) keep those numbers in the MDL0, and in the rest pose so do positions of (1, 1, 1). The CHR0 still moves and turns them as in the game.
+// Only bones that no mesh hangs on, itself or further down: a mesh moves with its bone, so in the rest pose the parts of a seagull would drift apart. sc.stored: all of them. A turn of 1 degree hardly shows, so a part that stands alone on the stage (a bell) keeps the rotation, but jointed parts do not
 function keepOnes(sc) {
-  const raw = sc.vbn ? sc.vbn.bones : [], one = i => raw[i] && raw[i].r && raw[i].r.every(x => Math.abs(x - 1) < 1e-6); if (!raw.some((_, i) => one(i))) return sc;
-  const q = S.eulerQ([1 / D, 1 / D, 1 / D]), bones = sc.bones.map((b, i) => one(i) ? { ...b, q } : b), world = S.worldMats(bones); return { ...sc, bones: bones.map((b, i) => ({ ...b, world: world[i] })) };
+  const raw = sc.vbn ? sc.vbn.bones : [], busy = new Set(); if (!sc.stored) for (const m of sc.meshes) for (const b of m.skinned && m.bi ? new Set(m.bi) : [m.bone]) for (let k = b, g = 0; k >= 0 && k !== undefined && g < 999; k = sc.bones[k] ? sc.bones[k].parent : -1, g++) busy.add(k);
+  const deep = i => { let n = 0; for (let k = i; k >= 0 && n < 999; k = sc.bones[k].parent) n++; return n; }, joint = i => busy.has(i) && (deep(i) > 3 || sc.bones.some((b, k) => b.parent === i && busy.has(k))); // a wing or a bird's body, not a bell that hangs on the stage by itself
+  const one = i => !joint(i) && raw[i] && raw[i].r && raw[i].r.every(x => Math.abs(x - 1) < 1e-6); const at = i => !busy.has(i) && sc.atRest && raw[i] && raw[i].t0 && sc.bones[i].t.every(x => !x); if (!raw.some((_, i) => one(i) || at(i))) return sc;
+  const q = S.eulerQ([1 / D, 1 / D, 1 / D]), bones = sc.bones.map((b, i) => one(i) || at(i) ? { ...b, q: one(i) ? q : b.q, t: at(i) ? raw[i].t0.map(x => x * (sc.scale || 1)) : b.t } : b), world = S.worldMats(bones); return { ...sc, bones: bones.map((b, i) => ({ ...b, world: world[i] })) };
 }
 function brres(sc, o = {}) {
   sc = visBones(keepOnes(sc));
@@ -578,6 +613,6 @@ function brres(sc, o = {}) {
   const groups = [['3DModels(NW4R)', [[name, m]]], ['Textures(NW4R)', [...texs].sort((a, b) => a[0] < b[0] ? -1 : 1)], ['AnmChr(NW4R)', G.chr], ['AnmClr(NW4R)', G.clr], ['AnmTexPat(NW4R)', G.pat], ['AnmTexSrt(NW4R)', G.srt], ['AnmVis(NW4R)', G.vis], ['AnmScn(NW4R)', sc.scns || (sc.scn0 ? [[name, sc.scn0]] : [])]].filter(g => g[1].length || g[0][0] === '3');
   const data = pack(groups), shaders = m.shaders.map(s => ({ name: s.mat.name, code: decompileTEV(data, m.at + s.off, s.mat) })); return { data, shaders, stats, geo: m.geo, grid: m.grid, keys: keyRep };
 }
-const API = { W, png, zip, crc, buildScene, sampleAnim, animOf, bakeAnim, keepOnes, pngFiles, gltf, fbx, dae, smd, smdAnim, brres, scn0, scn0Source, rawFile, decompileTEV, linearKeys, lightAt, texName, useNames, cubeToSphere, encTex, texBrres, strips, stripsBest };
+const API = { everyBone, eulerFilter, eulerKeys, chr0, W, png, zip, crc, buildScene, sampleAnim, animOf, bakeAnim, keepOnes, pngFiles, gltf, fbx, dae, smd, smdAnim, brres, scn0, scn0Source, rawFile, decompileTEV, linearKeys, lightAt, texName, useNames, cubeToSphere, encTex, texBrres, strips, stripsBest };
 if (typeof module !== 'undefined') module.exports = API; G.S4X = API;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

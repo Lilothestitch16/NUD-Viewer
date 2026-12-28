@@ -37,6 +37,21 @@ Each export goes into its own new folder, so nothing is overwritten.
 On lit materials a second vertex colour (`..._col2`) stores how the light changes across the surface, and the TEV combines it with the normal map. Light Channel 1 passes that colour through on these materials. No extra texture is added.
 The SRT0 length is chosen so that every scroll loops without a jump, which can round a speed very slightly.
 
+## The sea in .brres
+
+Brawl draws models whose name starts with `gr2_` after the rest of the stage. In Delfino Plaza that is the sea (`gr2_StgDolpic_Suimen`), and its water is added on top of what is there. Shadows that lie on the water in another model, like the platforms' shadows in the seagull model `KamomeA`, are drawn before it and look fainter.
+By default these shadows stay in their own model, which keeps its normal name. Their colour is nearly the colour of the deep water, so **Export > Shadows on the sea: stronger** (on by default) makes them half as bright (Constant Color 1 of their material is 128) and twice as opaque (alpha scale 2 in the shader stage that reads the texture). The hue, the vertex colours and the vertex alpha stay as they are.
+
+**Shadows on the sea: in the sea model** (off by default) exports them with the sea instead, right after the water. Open the whole stage for this: both models have to be open. Turn the other option off then, or they get very dark.
+
+In Brawl's Delfino Plaza the land is drawn at 0.9 of its size and the sea at 0.81 (`st_dolpic` scales it twice). Scale the sea's bone by 1.111 in its CHR0, so that the foam and shadows on it fit the coast. The exporter does not do this by itself, because it only holds for this stage.
+
+**Export > Foam on the shore** raises the opacity of the foam strips in the sea model (`A2011901` in Delfino Plaza). The default, ×1, keeps the original vertex alpha, and that is enough for the foam to show in Brawl.
+
+Brawl does not run the last shader stage of a material in a `gr2_` model. It keeps that stage for fading the stage to one colour, and every `gr2_` material in Brawl's own Delfino Plaza ends with it: `mix(prev, C2, A2)`. Every exported material with more than one stage ends with the same stage, so nothing the material needs gets skipped. In versions before 1.32.0 it was missing: the shore foam, which has two stages, was not drawn at all. You do not have to add the stage by hand in BrawlBox any more. If you delete the last stage of an exported shader, do so only in models whose name does not start with `gr2_`.
+
+**Background** (above the 3D view) changes the colour behind the model. **Reset background** goes back to the stage's own sky colour. The viewer remembers the choice.
+
 ## Triangle strips in .brres
 
 **Export > Use tristrips** turns strips on or off. The triangles and the way they face are the same either way.
@@ -166,7 +181,7 @@ In the **Bones** tab:
 
 - **Add bone**, **Remove**, and **Edit this bone**: name, parent, position, rotation, scale. **Keep meshes and child bones in place** decides whether what hangs on it moves along.
 - **Rig here** hangs a mesh on the bone. It doesn't move.
-- **Import bones...** reads the skeleton of a Brawl `.mdl0` or `.brres`, to replace this one or to add to it. `StgDolpic_transChikei` and `XDolpic_transChikei_O_OBJ_O_HIR` count as the same bone, and keep the Smash 4 animation. Meshes can go to the bone with their own name.
+- **Import bones...** reads a Smash 4 `.vbn`, or the skeleton of a Brawl `.mdl0` or `.brres`. The model's own `.vbn` is attached as it is: the meshes keep their bone numbers. Any other skeleton can replace this one or be added to it. `StgDolpic_transChikei` and `XDolpic_transChikei_O_OBJ_O_HIR` count as the same bone, and keep the Smash 4 animation. Meshes can go to the bone with their own name.
 - A bone that the `.omo` moves stops following it once you change its numbers. **Follow the animation** brings that back.
 - **Save .vbn** saves the skeleton. Every export uses the edited bones.
 A copy of a mesh that the `.mta` shows and hides follows the same track in the viewer and in `.brres`. A saved `.nud` only has the new name, which the `.mta` does not know.
@@ -186,7 +201,7 @@ The other export formats take the materials and visible meshes as they are at th
 
 ## Fighters' shadows
 
-Surfaces that only catch shadows (flags `A0001040`, destination factor 4) are not drawn in the viewer. In a `.brres` they become the material Brawl's stages use, set up as BrawlLib generates it: `MShadow1`, transparent, unlit, with the texture `TShadow1` projected by scene camera 7, and the user data `shadow` = 1. The strength is the shadow texture times the vertex alpha of the original surface, so it fades out where Smash 4's does.
+Surfaces that only catch shadows (flags `A0001040`, destination factor 4) are not drawn in the viewer. In a `.brres` they become the material Brawl's stages use, set up as BrawlLib generates it: `MShadow1`, transparent, unlit, with the texture `TShadow1` projected by scene camera 7, and the user data `shadow` = 0. The game reads that number as the material's texture slot, counted from 0, and draws the fighters' shadows into the texture there. Up to 1.29.0 it was 1, as BrawlLib writes it: slot 1 is empty, so the game drew over the start of its own memory and crashed. In a `.brres` from an older version, set it to 0 in the material's user data, or export again. The strength is the shadow texture times the vertex alpha of the original surface, so it fades out where Smash 4's does.
 **Include TShadow1 texture** adds the 512 × 512 I8 texture with Mario's silhouette, a stand-in that the game draws the fighters' shadows into. Turn it off for a stage whose TextureData already has one.
 
 CHR0 and SCN0 are written with Loop off; **Loop CHR0 and SCN0** in the Export tab turns it on. EnableBoundingBox is off, and BoxMin and BoxMax are 0.
@@ -218,9 +233,9 @@ A name is made of the Maya material and the settings of the shader:
 | `AT_ZWRITE_OFF`, `CULLNONE` | No depth writes, both sides drawn |
 | `NORMEXP16`, `NORMOFF`, `VTC` | 16-bit normals, no normals, vertex colors |
 
-So the end of a name is mostly known from the material itself, and the start was searched for: numbered Maya names, the objects' names, and Japanese and English words. A name counts only if it gives the exact hash and fits the blending, alpha test and culling. Known names that were left in the search as a check were found again without a mistake. A few names could still be a chance match.
+So the end of a name is mostly known from the material itself, and the start was searched for: numbered Maya names, the objects' names, and Japanese and English words. A name counts only if it gives the exact hash and fits the blending, alpha test and culling. Delfino Plaza's names also come from Brawl: its `STGDOLPIC.PAC` names each part `object__material`, and Smash 4 kept many of those material names (`ashibaPomp`, `houseKabeA`, `treeDoubleSide`). Known names that were left in the search as a check were found again without a mistake. A few names could still be a chance match.
 
-`src/names.js` has the names of 1,010 of the 1,592 different materials in the regular and Omega Brawl stages, and a few that only the `.mta` files use. Names in a `.mta` you open are added. F-Zero, Halberd and Delfino Plaza have the most without a name. The Material tab shows the name, or the hash if it is not known.
+`src/names.js` has the names of 1,055 of the 1,592 different materials in the regular and Omega Brawl stages, and a few that only the `.mta` files use. Names in a `.mta` you open are added. F-Zero and Halberd have the most without a name. The Material tab shows the name, or the hash if it is not known.
 
 **Export > Material names**: **Original** writes the whole name, **Original, short** only the start (`yane`), and **Flags and number** the old `mat_A4011001_0C`, which is also used where the name is not known. Export the model and its SRT0 and PAT0 with the same choice, because Brawl matches them by material name.
 
@@ -283,6 +298,10 @@ Without MME the model shows in MMD with its first texture only.
 BrawlBox v0.77 plays curves a little differently from the Wii beside keys on neighbouring frames. Reduced curves stay within the limit both ways.
 
 **Rest pose** is how the bones stand in the exported model. **Current frame** and **Frame 0** take it from the `.omo`. **T-Pose** (`.brres`) takes the pose stored in the `.vbn`, with no animation; weighted parts are then exactly as they were modelled. The CHR0 moves the model the same way with any of them. Stage parts that only get their place from the animation sit where the `.vbn` has them, often at the centre, until the CHR0 plays. Without a `.vbn` there is only one pose.
+
+**Every bone in animations** (on by default) writes an entry for every bone of the skeleton. Bones that the `.omo` does not move hold the pose they have in the model. With it off, only the bones that the `.omo` moves are written, and **Optimize animation** also leaves out values that change nothing.
+
+**Euler filter** (`.brres`, on by default) keeps rotations from flipping. A CHR0 stores a rotation as three angles and blends between keys, but the same rotation can be written with many sets of angles. The filter follows the animation on every frame and always takes the set that continues the last one. Where the blend between two keys would still be more than 0.25 degrees off the real rotation, it adds a key. Delfino Plaza's moving platforms turn 18 degrees per frame: with a key every 10 frames and no filter, their spinning parts are up to 176 degrees off. With the option off, each key is only matched to the key before it, as in versions before 1.34.0. It works together with **Bake animation**, **Reduce keyframes** and **Optimize animation**.
 
 **Bake animation** writes position, rotation and scale for every bone on every frame, in every format. Nothing is left to the rest pose or to interpolation, but files are much larger. In a CHR0, a value that never changes is stored once, as fixed.
 
@@ -373,6 +392,10 @@ Materials with a normal map bend the diffuse texture lookup by it. The strength 
 
     uv = uv - (normal.xy * 2 - 1) * NU_normalParams.x * NU_normalParams.z
 
+The see-through glass of the flying platforms (shader E2 with plain transparency, `C9384EAD` in Delfino Plaza) is the exception: in the game its texture is not distorted. Its normal map is still exported to `.brres` and linked to the material, with indirect matrix 0 set to 0. Raise that matrix to see it work.
+
+See-through objects are drawn from the farthest model to the nearest, so the sea lies behind the platforms and not over them.
+
 ## SCN0
 
 `scn0Source()` and `scn0()` in `src/export.js` write SCN0 version 4. Unused light sets are skipped. Ambient lights become the set's ambient light.
@@ -380,10 +403,12 @@ Fog colours come from `light_set_param.bin`, with the 0 to 10000 range used by t
 
 ## Known limits
 
+- BrawlBox v0.77 saves the indirect setting of TEV stage n in register `0x10 + 2n` instead of `0x10 + n`. From stage 8 on that is the screen's clip area, and Brawl then stops showing everything drawn afterwards, such as shadows and other XLU materials. The exporter reads bent textures in stages 0 to 7, stage 0 where it can, so a model saved again in BrawlBox keeps working.
 - `.nud` files hold material flags, not shader code. TEV shaders are rebuilt from the flags; the `.glsl` files are decompiled from those rebuilt shaders.
 - `.brres`: reflections are approximated, bump lighting follows the light of the exported frame, and weighted vertices are frozen in the rest pose.
 - Reduced CHR0 keys are checked on whole frames. Weighted parts are frozen in the CHR0's rest pose anyway, so they are measured as frozen.
-- `.brres`: bones whose `.vbn` rotation is (1, 1, 1) are written with rotation 1, 1, 1. Brawl reads that as 1 degree, so those parts tilt by about a degree until the CHR0 plays.
+- A position or rotation of (1, 1, 1) in a `.vbn` is a placeholder for a value that only the `.omo` has. Without an animation the viewer draws the bones with these stored values, as Smash Forge does, but keeps the meshes upright and in place. In a `.brres` a mesh always moves with its bone, so there only bones without meshes, on them or further down, get these values. **Export > Bones as stored in the .vbn** (off by default) writes them to every such bone. The bones then stand as in Smash Forge, but the meshes on them are off until the CHR0 plays. In Omega Delfino Plaza this holds for the bells, the Shine Sprite and the seagulls.
+- `.brres`: bones whose `.vbn` rotation is (1, 1, 1) are written with rotation 1, 1, 1. Brawl reads that as 1 degree, so the bells and the Shine Sprite tilt by about a degree until the CHR0 plays. Jointed parts, like the seagulls' bodies and wings, get 0 instead, so that they fit together.
 
 - Third texture layers, fresnel, `NU_angleFadeParams` and `NU_lightMapColorOffset` are not used. Effects (`.ptcl`, `.efc`) and sound are not read.
 - Stage models that the game places by code, such as Pokémon Stadium's Pokémon, stand at the centre of the stage.

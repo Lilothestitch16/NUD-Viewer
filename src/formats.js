@@ -294,7 +294,7 @@ function decodeBlock(s, p, fmt, o, X, Y, w, h) {
 function parseVBN(u8) {
   const le = td.decode(u8.subarray(0, 4)) === ' NBV', r = new R(u8, le); r.p = 4; const v = [r.u16(), r.u16()], n = r.u32(), types = [r.u32(), r.u32(), r.u32(), r.u32()], bones = [];
   for (let i = 0; i < n; i++) { const name = r.str(r.p, 64); r.p += 64; const type = r.u32(), parent = r.s32(), hash = r.u32(); bones.push({ name, type, parent: parent < 0 || parent >= n ? -1 : parent, hash, index: i }); }
-  for (const b of bones) { b.t = r.f(3); b.r = r.f(3); b.s = r.f(3); b.q = eulerQ(b.r); if (b.t.every(x => x === 1)) b.t = [0, 0, 0]; /* (1, 1, 1) is a placeholder: the animation always gives such a bone its real position, and without one the model would sit one unit off */ }
+  for (const b of bones) { b.t = r.f(3); b.r = r.f(3); b.s = r.f(3); b.q = b.r.every(x => x === 1) ? [0, 0, 0, 1] : eulerQ(b.r); if (b.t.every(x => x === 1)) { b.t0 = b.t; b.t = [0, 0, 0]; } /* (1, 1, 1) is a placeholder: the animation always gives such a bone its real position and rotation. Without one the model would sit one unit off, and the bells and the Shine Sprite would be turned by 57 degrees around every axis. b.t0 and b.r keep the stored numbers */ }
   const vbn = { version: v, types, bones }; vbn.rest = worldMats(bones); vbn.inv = vbn.rest.map(M.inv); return vbn;
 }
 
@@ -435,6 +435,9 @@ const M = {
 };
 function qmul(a, b) { return [a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1], a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0], a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3], a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2]]; }
 function eulerQ(e) { const h = (v, i) => { const q = [0, 0, 0, Math.cos(v / 2)]; q[i] = Math.sin(v / 2); return q; }; return qmul(qmul(h(e[2], 2), h(e[1], 1)), h(e[0], 0)); } // Rz*Ry*Rx
+// The skeleton exactly as the .vbn stores it, placeholders included, like Smash Forge draws it. Only for showing bones and for the rest pose of a .brres: the meshes stand on the clean one
+const storedT = b => b.t0 && b.t.every(x => !x) ? b.t0 : b.t;
+const storedPose = vbn => vbn.bones.map(b => ({ parent: b.parent, t: storedT(b).slice(), q: b.r ? eulerQ(b.r) : b.q, s: b.s }));
 function quatE(q) { const [x, y, z, w] = q, s = 2 * (w * y - z * x); return Math.abs(s) > .9999999 ? [Math.atan2(2 * (x * w - y * z), 1 - 2 * (x * x + z * z)) , Math.sign(s) * Math.PI / 2, 0] : [Math.atan2(2 * (w * x + y * z), 1 - 2 * (x * x + y * y)), Math.atan2(s, Math.hypot(1 - 2 * (y * y + z * z), 2 * (w * z + x * y))), Math.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z))]; }
 function worldMats(bones) { const o = []; const f = i => o[i] || (o[i] = bones[i].parent < 0 ? M.trs(bones[i].t, bones[i].q, bones[i].s) : M.mul(f(bones[i].parent), M.trs(bones[i].t, bones[i].q, bones[i].s))); bones.forEach((_, i) => f(i)); return o; }
 // How strongly NU_reflectionParams.x adds the cube map, measured from game screenshots: 0.4 on the Shine Sprite and bells (A6081005), 0.1 on the white parts of the moving platforms (A6091005)
@@ -446,6 +449,8 @@ function detect(name, u8) {
   if (m === 'NDP3' || m === 'NDWD') return 'nud'; if (['NTWU', 'NTP3', 'NTWD'].includes(m)) return n.includes('cube') ? 'cube' : 'nut'; if (m === 'VBN ' || m === ' NBV') return 'vbn'; if (m === 'OMO ') return 'omo'; if (m === 'LIGH') return u8.length >= 8 && !u8[7] && !u8[6] ? 'light2' : 'light'; if (m === 'XMB ') return 'xmb'; if (m === 'MTA4') return 'mta';
   if (td.decode(u8.subarray(6, 10)) === 'LVD1' || n.endsWith('.lvd')) return 'lvd'; if (u8[0] === 255 && u8[1] === 255 && !u8[2] && !u8[3]) return n.includes('light_set') ? 'lightset' : 'param'; return null;
 }
-const API = { R, parseNUD, parseNUT, writeNUT, texCopy, makeMat, untile, surface, decodeTex, parseVBN, parseOMO, poseAt, parseLIGH, parseLIGH2, bestMatch, parseMTA, mtaProp, mtaPat, textureNames, matHash, matName, matShort, texKey, mtaVis, mtaFor, mtaMat, mtaHidden, mtaMeshes, matUV, matGain, layerUV, opaque, settle, diffuseColor, reflStrength, assignRoles, patchUV, writeNUD, parseParam, lightSet, lightDirFromEuler, parseXMB, parseLVD, detect, M, qmul, eulerQ, quatE, worldMats, hsv, hex, LIGHT_SETS, COLL_MAT, DUMMY, half };
+// How far the normal map moves the diffuse texture. Shader E2 with plain transparency (dst 1) is a pane of glass: the game shows its texture undistorted there. On water (dst 2) it ripples.
+const bendOf = m => { const n = (m.params || {}).NU_normalParams; return !n || m.flags >>> 24 === 0xE2 && m.dst === 1 ? 0 : n[0] * n[2] || 0; };
+const API = { storedT, storedPose, R, bendOf, parseNUD, parseNUT, writeNUT, texCopy, makeMat, untile, surface, decodeTex, parseVBN, parseOMO, poseAt, parseLIGH, parseLIGH2, bestMatch, parseMTA, mtaProp, mtaPat, textureNames, matHash, matName, matShort, texKey, mtaVis, mtaFor, mtaMat, mtaHidden, mtaMeshes, matUV, matGain, layerUV, opaque, settle, diffuseColor, reflStrength, assignRoles, patchUV, writeNUD, parseParam, lightSet, lightDirFromEuler, parseXMB, parseLVD, detect, M, qmul, eulerQ, quatE, worldMats, hsv, hex, LIGHT_SETS, COLL_MAT, DUMMY, half };
 if (typeof module !== 'undefined') module.exports = API; G.S4 = API;
 })(typeof globalThis !== 'undefined' ? globalThis : this);
