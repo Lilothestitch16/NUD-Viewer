@@ -32,7 +32,7 @@ function stageLight(paths) {
   const nud = paths.find(p => /\.nud$/i.test(p)); if (!nud) return [];
   let d = path.dirname(nud); for (let i = 0; i < 4 && path.basename(d).toLowerCase() !== 'model'; i++) d = path.dirname(d); if (path.basename(d).toLowerCase() !== 'model') return [];
   const out = [], have = new Set(paths.map(p => path.resolve(p).toLowerCase())), root = path.dirname(d);
-  for (const [sub, re] of [['render', /^(light_set_param\.bin|refl?ection_cubemap\.nut)$/i], ['animation', /^light(cam\w*)?\.bin$/i]]) try { for (const f of fs.readdirSync(path.join(root, sub)).sort((a, b) => a.localeCompare(b, 'en', { numeric: true }))) { const p = path.join(root, sub, f); if (re.test(f) && !have.has(p.toLowerCase()) && fs.statSync(p).isFile()) out.push({ name: f, data: fs.readFileSync(p), stage: true }); } } catch { /* this stage has no such folder */ }
+  for (const [sub, re] of [['render', /^((light_set|render)_param(_\d+)?\.bin|refl?ection_cubemap\.nut)$/i], ['animation', /^light(cam\w*)?\.bin$/i], ['param', /^light2?\.bin$/i]]) try { for (const f of fs.readdirSync(path.join(root, sub)).sort((a, b) => a.localeCompare(b, 'en', { numeric: true }))) { const p = path.join(root, sub, f); if (re.test(f) && !have.has(p.toLowerCase()) && fs.statSync(p).isFile()) out.push({ name: f, data: fs.readFileSync(p), stage: true }); } } catch { /* this stage has no such folder */ }
   return out;
 }
 // Paths given on the command line, by "Open with", or by dropping files on the .exe.
@@ -83,6 +83,8 @@ function menu() {
       { label: 'Clear all models', accelerator: 'CmdOrCtrl+Shift+X', click: () => win && win.webContents.send('command', 'clear') },
       { label: 'Import objects…', accelerator: 'CmdOrCtrl+I', click: () => win && win.webContents.send('command', 'objects') },
       { type: 'separator' },
+      { label: 'Repair models saved by BrawlBox…', click: () => win && win.webContents.send('command', 'repair') },
+      { label: 'Fix flickering on a real Wii…', click: () => win && win.webContents.send('command', 'flicker') },
       { label: 'Export…', accelerator: 'CmdOrCtrl+E', click: () => win && win.webContents.send('command', 'export') },
       { type: 'separator' }, { role: 'quit' }] },
     { label: '&View', submenu: [{ label: 'Edit mesh', accelerator: 'CmdOrCtrl+M', click: () => win && win.webContents.send('command', 'edit') }, { label: 'UV editor', accelerator: 'CmdOrCtrl+U', click: () => win && win.webContents.send('command', 'uv') }, { type: 'separator' }, ...(soft ? [{ label: 'Try the graphics card again', click: () => { app.relaunch({ execPath: process.env.PORTABLE_EXECUTABLE_FILE || process.execPath, args: process.argv.slice(1).filter(a => a !== '--' + SOFT).concat('--gpu') }); app.exit(0); } }, { type: 'separator' }] : []), { role: 'togglefullscreen' }, { role: 'zoomIn' }, { role: 'zoomOut' }, { role: 'resetZoom' }, { type: 'separator' }, { role: 'toggleDevTools' }] }
@@ -98,7 +100,7 @@ function safeRel(name) {
 
 ipcMain.handle('startup-files', () => argFiles(process.argv, process.cwd()));
 // Objects from another .nud: its textures and bones lie beside it under the same name.
-ipcMain.handle('beside', (_e, paths) => { const out = []; for (const p of (Array.isArray(paths) ? paths : []).filter(p => typeof p === 'string' && path.isAbsolute(p) && /\.nud$/i.test(p))) for (const x of ['.nut', '.vbn']) { const f = p.replace(/\.nud$/i, x); try { if (fs.statSync(f).isFile()) out.push({ name: path.basename(f), folder: path.basename(path.dirname(f)), data: fs.readFileSync(f) }); } catch { /* not there */ } } return out; });
+ipcMain.handle('beside', (_e, paths) => { const out = []; for (const p of (Array.isArray(paths) ? paths : []).filter(p => typeof p === 'string' && path.isAbsolute(p) && /\.nud$/i.test(p))) for (const x of ['.nut', '.vbn', '.xmb']) { const f = p.replace(/\.nud$/i, x); try { if (fs.statSync(f).isFile()) out.push({ name: path.basename(f), folder: path.basename(path.dirname(f)), data: fs.readFileSync(f) }); } catch { /* not there */ } } return out; });
 ipcMain.handle('stage-light', (_e, paths) => stageLight((Array.isArray(paths) ? paths : []).filter(p => typeof p === 'string' && path.isAbsolute(p))));
 ipcMain.handle('export', async (_e, { folder, files }) => {
   const name = safeRel(folder), rel = files.map(f => [safeRel(f.name), f.data]);

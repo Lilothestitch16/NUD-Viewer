@@ -356,6 +356,9 @@ function parseLIGH(u8) {
 function parseLIGH2(u8) { // light2.bin (version 0): two directional lights, each a direction and a hue, saturation, value
   const r = new R(u8); r.p = 8; const n = r.u32(), out = []; for (let i = 0; i < n * 2 && r.p + 24 <= u8.length; i++) out.push({ on: 1, dir: r.f(3), hsv: r.f(3) }); return out;
 }
+// The other light.bin (Castle Siege, Palutena's Temple): a param file with one group of three fixed lights, each the direction it travels (three floats), then as whole numbers hue in degrees, saturation and value in percent
+const isFixedLights = g => { const x = g[g.length - 1]; return !!x && x.entries > 0 && x.entries < 16 && x.values.length >= x.entries * 6 && x.values.slice(0, x.entries * 6).every((v, i) => v.t === (i % 6 < 3 ? 'f32' : 's32')); };
+function fixedLights(g) { const x = g[g.length - 1], v = x.values.slice(0, x.entries * 6).map(x => x.v), o = []; /* three more zeros follow, meaning unknown */ for (let i = 0; i < v.length; i += 6) { const dir = v.slice(i, i + 3), hsv = [v[i + 3], v[i + 4] / 100, v[i + 5] / 100]; o.push({ on: hsv[2] || dir.some(d => d !== 1) ? 1 : -1 /* a slot that is not used: direction (1, 1, 1), black */, dir, hsv }); } return o; }
 // Which of several files goes with an animation: "lightCam1_2.bin" and "..._Cam1_2.mta" with "..._Cam1_2.omo"
 const animTag = n => n.replace(/\.\w+$/, '').replace(/^light_?/i, '').toLowerCase();
 function bestMatch(name, list) { const a = animTag(name); let best = -1, bs = 0; list.forEach((n, i) => { const b = animTag(n), s = a === b ? 1e3 : b && a.endsWith('_' + b) ? b.length : (() => { let k = 0; while (k < Math.min(a.length, b.length) && a[a.length - 1 - k] === b[b.length - 1 - k]) k++; return k >= 3 && /[_]/.test(a.slice(-k - 1)) ? k * .5 : 0; })(); if (s > bs) { bs = s; best = i; } }); return best; }
@@ -385,6 +388,21 @@ function parseParam(u8) {
   for (const g of groups) g.stride = g.entries ? g.values.length / g.entries : g.values.length;
   return groups;
 }
+// ---- names for the values of render_param.bin and light_set_param.bin. Most come from the param_labels of Smash Forge; the glow was checked with a picture of Castle Siege, whose sun stands where render_param.bin says
+const PN = {
+  render_param: { groups: ['Shadows', 'Group 2', 'Reflections', 'Glow', 'Screen layers'], 0: { 3: ['Shadows', '0 off, 1 on'], 6: ['Shadow map bias'] },
+    2: { 16: ['Cube map'], 17: ['Screen reflection', '0 off, 1 on'], 20: ['Screen reflection strength'], 23: ['Reflection red', '', 'rgb'], 24: ['Reflection green'], 25: ['Reflection blue'], 26: ['Reflection strength'] },
+    3: { 0: ['Glow', '0 off, 1 on'], 1: ['Glow strength', 'On what is behind the glow'], 2: ['Glow strength in front', 'On what stands in front of the glow'], 3: ['Glow outer size'], 4: ['Glow inner size'], 5: ['Glow X'], 6: ['Glow Y'], 7: ['Glow Z'], 8: ['Glow red', '', 'rgb'], 9: ['Glow green'], 10: ['Glow blue'], 46: ['Effects width'], 47: ['Effects height'] }, 4: { 64: ['2D characters', '0 off, 1 on'] } },
+  light_set_param: { groups: ['General', 'Lights', 'Fog'], 0: { 0: ['Use these lights', '0: the game uses light.bin'], 4: ['Shadows'], 7: ['Fresnel light'], 8: ['Fresnel sky hue', '', 'hsv'], 9: ['Fresnel sky saturation'], 10: ['Fresnel sky intensity'], 11: ['Fresnel ground hue', '', 'hsv'], 12: ['Fresnel ground saturation'], 13: ['Fresnel ground intensity'], 14: ['Fresnel sky angle'], 15: ['Fresnel ground angle'], 17: ['Fighter shadow hue', '', 'hsv'], 18: ['Fighter shadow saturation'], 19: ['Fighter shadow intensity'], 20: ['Stage casts shadows'], 21: ['Shadow hue', '', 'hsv'], 22: ['Shadow saturation'], 23: ['Shadow intensity'], 27: ['Fighter spotlight strength (unsure)'], 28: ['Fighter diffuse colour'], 29: ['Diffuse hue', '', 'hsv'], 30: ['Diffuse saturation'], 31: ['Diffuse intensity'], 32: ['Fighter ambient colour'], 33: ['Ambient hue', '', 'hsv'], 34: ['Ambient saturation'], 35: ['Ambient intensity'], 47: ['Specular, zoomed in'], 53: ['Diffuse, zoomed in (unsure)'], 56: ['Diffuse, zoomed in (unsure), 2'], 59: ['Specular, zoomed out'], 65: ['Diffuse, zoomed out'] } } };
+const paramBase = n => n.replace(/^.*[\\/]/, '').replace(/\.bin$/i, '').replace(/_\d+$/, '').toLowerCase();
+function paramRows(name, groups) { // -> [{ title, rows: [{ name, note, col, v, t, known }] }], in the same order for every file of one kind
+  const b = paramBase(name), N = PN[b] || {}, L8 = ['', 'on', 'hue', 'saturation', 'intensity', 'X angle', 'Y angle', 'Z angle'], F3 = ['hue', 'saturation', 'intensity'];
+  return groups.map((g, i) => ({ title: N.groups && N.groups[i] || (g.entries ? `Group ${i + 1}, ${g.entries} entries` : `Group ${i + 1}`), rows: g.values.map((x, k) => { const row = (name, known, note = '', col = '') => ({ name, note, col, known, v: x.v, t: x.t });
+    if (b === 'light_set_param' && i === 1) { const e = k >> 3, w = L8[k & 7], who = e < 4 ? 'Fighters' : `Light set ${(e >> 2) - 1}`; return row(`${who}, light ${(e & 3) + 1}${w ? ' ' + w : ', value 1'}`, !!w, (k & 7) === 1 ? '-1 or 0: off' : '', (k & 7) === 2 ? 'hsv' : ''); }
+    if (b === 'light_set_param' && i === 2 && k < g.entries * 3) { const e = k / 3 | 0; return row(`${e ? 'Fog set ' + (e - 1) : 'Fighter fog'} ${F3[k % 3]}`, true, '', k % 3 ? '' : 'hsv'); }
+    const q = N[i] && N[i][k]; if (q) return row(...[q[0], true, q[1], q[2]]); const w = Math.round(g.stride); return row(g.entries > 1 && w === g.stride ? `Entry ${(k / w | 0) + 1}, value ${k % w + 1}` : `Value ${k + 1}`, false); }) })); }
+function renderParam(groups) { // what the viewer draws of a render_param.bin: the glow, usually round the sun
+  const v = groups[3] && groups[3].values.map(x => x.v); if (!v || v.length < 11 || !v.slice(1, 11).every(x => typeof x === 'number')) return null; return { glow: { on: v[0] === 1, back: v[1], front: v[2], outer: v[3], inner: v[4], pos: v.slice(5, 8), col: v.slice(8, 11) } }; }
 function lightDirFromEuler(rx, ry, rz) { // same convention light.bin bakes: returned vector points TOWARD the light
   const d = Math.PI / 180, [a, b, c] = [rx * d, ry * d, rz * d]; let x = 0, y = -Math.sin(a), z = Math.cos(a);
   [x, z] = [x * Math.cos(b) + z * Math.sin(b), -x * Math.sin(b) + z * Math.cos(b)]; [x, y] = [x * Math.cos(c) - y * Math.sin(c), x * Math.sin(c) + y * Math.cos(c)]; return [x, y, z];
@@ -440,17 +458,17 @@ const storedT = b => b.t0 && b.t.every(x => !x) ? b.t0 : b.t;
 const storedPose = vbn => vbn.bones.map(b => ({ parent: b.parent, t: storedT(b).slice(), q: b.r ? eulerQ(b.r) : b.q, s: b.s }));
 function quatE(q) { const [x, y, z, w] = q, s = 2 * (w * y - z * x); return Math.abs(s) > .9999999 ? [Math.atan2(2 * (x * w - y * z), 1 - 2 * (x * x + z * z)) , Math.sign(s) * Math.PI / 2, 0] : [Math.atan2(2 * (w * x + y * z), 1 - 2 * (x * x + y * y)), Math.atan2(s, Math.hypot(1 - 2 * (y * y + z * z), 2 * (w * z + x * y))), Math.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z))]; }
 function worldMats(bones) { const o = []; const f = i => o[i] || (o[i] = bones[i].parent < 0 ? M.trs(bones[i].t, bones[i].q, bones[i].s) : M.mul(f(bones[i].parent), M.trs(bones[i].t, bones[i].q, bones[i].s))); bones.forEach((_, i) => f(i)); return o; }
-// How strongly NU_reflectionParams.x adds the cube map, measured from game screenshots: 0.4 on the Shine Sprite and bells (A6081005), 0.1 on the white parts of the moving platforms (A6091005)
-const reflStrength = m => (m.flags >>> 16 & 255) === 9 ? .1 : .4;
+// How strongly NU_reflectionParams.x adds the cube map, measured from game screenshots: 0.4 on the Shine Sprite and bells (A6081005), 0.1 on the white parts of the moving platforms (A6091005), 0.85 on the roofs and stones of Castle Siege (A6111045, A6111005)
+const reflStrength = m => ({ 9: .1, 17: .85 })[m.flags >>> 16 & 255] || .4;
 function hsv(h, s, v) { h = ((h % 360) + 360) % 360 / 60; const c = v * s, x = c * (1 - Math.abs(h % 2 - 1)), m = v - c, a = [[c, x, 0], [x, c, 0], [0, c, x], [0, x, c], [x, 0, c], [c, 0, x]][Math.floor(h)]; return a.map(k => k + m); }
 
 function detect(name, u8) {
   const m = td.decode(u8.subarray(0, 4)), n = name.toLowerCase();
   if (m === 'NDP3' || m === 'NDWD') return 'nud'; if (['NTWU', 'NTP3', 'NTWD'].includes(m)) return n.includes('cube') ? 'cube' : 'nut'; if (m === 'VBN ' || m === ' NBV') return 'vbn'; if (m === 'OMO ') return 'omo'; if (m === 'LIGH') return u8.length >= 8 && !u8[7] && !u8[6] ? 'light2' : 'light'; if (m === 'XMB ') return 'xmb'; if (m === 'MTA4') return 'mta';
-  if (td.decode(u8.subarray(6, 10)) === 'LVD1' || n.endsWith('.lvd')) return 'lvd'; if (u8[0] === 255 && u8[1] === 255 && !u8[2] && !u8[3]) return n.includes('light_set') ? 'lightset' : 'param'; return null;
+  if (td.decode(u8.subarray(6, 10)) === 'LVD1' || n.endsWith('.lvd')) return 'lvd'; if (u8[0] === 255 && u8[1] === 255 && !u8[2] && !u8[3]) { if (n.includes('light_set')) return 'lightset'; if (/^render_param/.test(n.replace(/^.*[\\/]/, ''))) return 'render'; try { if (/light/.test(n) && isFixedLights(parseParam(u8))) return 'lightfix'; } catch (e) { /* some other param file */ } return 'param'; } return null;
 }
 // How far the normal map moves the diffuse texture. Shader E2 with plain transparency (dst 1) is a pane of glass: the game shows its texture undistorted there. On water (dst 2) it ripples.
 const bendOf = m => { const n = (m.params || {}).NU_normalParams; return !n || m.flags >>> 24 === 0xE2 && m.dst === 1 ? 0 : n[0] * n[2] || 0; };
-const API = { storedT, storedPose, R, bendOf, parseNUD, parseNUT, writeNUT, texCopy, makeMat, untile, surface, decodeTex, parseVBN, parseOMO, poseAt, parseLIGH, parseLIGH2, bestMatch, parseMTA, mtaProp, mtaPat, textureNames, matHash, matName, matShort, texKey, mtaVis, mtaFor, mtaMat, mtaHidden, mtaMeshes, matUV, matGain, layerUV, opaque, settle, diffuseColor, reflStrength, assignRoles, patchUV, writeNUD, parseParam, lightSet, lightDirFromEuler, parseXMB, parseLVD, detect, M, qmul, eulerQ, quatE, worldMats, hsv, hex, LIGHT_SETS, COLL_MAT, DUMMY, half };
+const API = { paramRows, paramBase, renderParam, storedT, storedPose, R, bendOf, parseNUD, parseNUT, writeNUT, texCopy, makeMat, untile, surface, decodeTex, parseVBN, parseOMO, poseAt, parseLIGH, parseLIGH2, fixedLights, bestMatch, parseMTA, mtaProp, mtaPat, textureNames, matHash, matName, matShort, texKey, mtaVis, mtaFor, mtaMat, mtaHidden, mtaMeshes, matUV, matGain, layerUV, opaque, settle, diffuseColor, reflStrength, assignRoles, patchUV, writeNUD, parseParam, lightSet, lightDirFromEuler, parseXMB, parseLVD, detect, M, qmul, eulerQ, quatE, worldMats, hsv, hex, LIGHT_SETS, COLL_MAT, DUMMY, half };
 if (typeof module !== 'undefined') module.exports = API; G.S4 = API;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

@@ -6,6 +6,50 @@ Views Super Smash Bros. for Wii U stage and character models and exports them to
 - Exports: `.brres` (MDL0 version 9, TEX0, CHR0, SRT0, SCN0), `.fbx`, `.dae`, `.gltf`, `.glb`, `.smd`, `.pmx` with `.fx` and `.fxsub`
 - Converts `light.bin` and `light_set_param.bin` to `.scn0` (Lights tab)
 
+
+## Collision: .lvd to .coll
+
+**Stage > Convert to a Brawl .coll** turns the collision of a Smash 4 `.lvd` into Brawl's format.
+
+- Each collision becomes one object. Tick the ones you want, and save them in one file or in one file each.
+- The type of a plane comes from the way it faces: floor or ceiling up to 60 degrees of slope, otherwise a wall. Brawl's own Delfino Plaza has floors up to 52 degrees and walls from 81 degrees.
+- Ledges, drop-through platforms, "no wall jump" and materials are kept. The material numbers are the same in both games up to Home-run. The three that Brawl does not have become Water or Basic.
+- To make a collision move with a platform, give it the model and the bone. Its points then count from the bone, and **Move X** and **Move Y** shift them there. **Take bones from a .coll...** does this by itself: it looks for the same shape in `.coll` files of a Brawl stage and takes over the model, the bone and the position. Brawl's Delfino Plaza has several platforms with the same shape, so open the `.coll` of the right one.
+- A collision that already has a bone in the `.lvd` keeps it. If its model is open, the name and the bone number are the ones of the `.brres` that this program exports.
+- Spawns, camera, blast zones and item paths are not in a `.coll`. They go into the `stagePosition.mdl0`, below.
+
+## Positions: .lvd to stagePosition.mdl0
+
+**Stage > Convert to a stagePosition.mdl0** writes a model that is only bones, which is how Brawl keeps these positions.
+
+| Bones | From the .lvd |
+| --- | --- |
+| `Player0-3` | spawns 1 to 4 (Brawl has four players) |
+| `Rebirth0-3` | respawns: all at x 0 and the height of the first one, or spread out as in the .lvd |
+| `CamLimit0N`, `CamLimit1N` | top left and bottom right of the camera range |
+| `Dead0N`, `Dead1N` | top left and bottom right of the blast zone |
+| `Item0N`, `Item0E`, ... | start and end of each line where items appear |
+| `Lucario0`, `Pikmin0` | the Final Smash points for Ike and for Pikmin |
+| `Iceclimber0` | the middle of the lower edge of the camera |
+| `PokeTrainer0-3` | not in the .lvd: 23 units behind each player, or a row in the middle, 35 units back |
+
+**For: Project+** writes the same bones in the way a Project+ stagePosition of Battlefield's size has them:
+
+- **Players**: 1 and 2 on the lowest drop-through platform on each side, 3 and 4 below them on the main floor. Without such platforms, or with **As in the .lvd**, the spawns stay as they are.
+- **Pokemon Trainers**: on the main floor in the order of the players, 20 units back. Where the players do not stand over one main floor, a trainer has the height of his player. 3 and 4 stand further in when they would share a place with 1 and 2.
+- **Camera and blast zone**: from the .lvd, or with **Project+ Battlefield size** a camera of -160, 136 to 160, -47.2 and a blast zone of -224, 200 to 224, -108.8.
+
+If a stage has several item areas, only the first one is on at the start. The scale is the one of the `.coll`.
+
+## Trainer floor: .lvd to PokeTrainer00.mdl0
+
+**Stage > Convert to a Brawl PokeTrainer00.mdl0** writes the floor on which the Pokemon Trainers walk: `PokeTrainer0N` is its left end and `PokeTrainer0E` its right end. The four trainers start at one, two, three and four fifths of the way.
+
+- The list has every level floor in the camera range. Solid floors come first, then the ones the players start on, then the widest. Only the first is ticked. With more ticked, up to four, you get `PokeTrainer00` to `PokeTrainer03`; the bones inside keep the names above, because the game looks for those in each file.
+- The ends are rounded inwards to whole numbers. **Distance from the edges** moves them further in, and **Depth (Z)** is how far behind the fighters he walks.
+- A floor tied to a bone counts from that bone, so check its position in BrawlBox.
+- Most Brawl stages, such as Battlefield and Final Destination, read `PokeTrainer00` from ModelData 101. Delfino Plaza does not read this file: it takes the places from the bones `StgDolpic_StgDolpicPT_Position02A` and so on in its own models.
+
 ## Use
 
 Run `NUD-Viewer.exe` (64-bit Windows 10 or 11). It unpacks itself first, which takes a few seconds.
@@ -48,7 +92,7 @@ In Brawl's Delfino Plaza the land is drawn at 0.9 of its size and the sea at 0.8
 
 **Export > Foam on the shore** raises the opacity of the foam strips in the sea model (`A2011901` in Delfino Plaza). The default, ×1, keeps the original vertex alpha, and that is enough for the foam to show in Brawl.
 
-Brawl does not run the last shader stage of a material in a `gr2_` model. It keeps that stage for fading the stage to one colour, and every `gr2_` material in Brawl's own Delfino Plaza ends with it: `mix(prev, C2, A2)`. Every exported material with more than one stage ends with the same stage, so nothing the material needs gets skipped. In versions before 1.32.0 it was missing: the shore foam, which has two stages, was not drawn at all. You do not have to add the stage by hand in BrawlBox any more. If you delete the last stage of an exported shader, do so only in models whose name does not start with `gr2_`.
+Brawl does not run the last shader stage of a material in a `gr2_` model. It keeps that stage for fading the stage to one colour, and every `gr2_` material in Brawl's own Delfino Plaza ends with it: `mix(prev, C2, A2)`. Every exported material except the shadow ends with the same stage, so nothing the material needs gets skipped. In versions before 1.32.0 it was missing: the shore foam, which has two stages, was not drawn at all. You do not have to add the stage by hand in BrawlBox any more. If you delete the last stage of an exported shader, do so only in models whose name does not start with `gr2_`.
 
 **Background** (above the 3D view) changes the colour behind the model. **Reset background** goes back to the stage's own sky colour. The viewer remembers the choice.
 
@@ -60,7 +104,15 @@ Brawl does not run the last shader stage of a material in a `gr2_` model. It kee
 
 The vertex data is written so that BrawlBox can edit it: every position, normal and UV is listed once per object (v0.77 cuts the UV indices off otherwise), and no number has the byte pattern that 32-bit BrawlBox changes just by reading it (this moved about 1 vertex coordinate in 512 by up to 2 units). To move a mesh to another bone, use the Bones tab here, or the object's Single Bind in BrawlBox. The weight editor of BrawlBox v0.77 moves meshes when the new bone is not at the origin.
 
-**Export > Export mipmaps** is on by default. Off, every TEX0 has one level, only the full-size picture, and the materials use the `Linear` MinFilter instead of `Linear_Mipmap_Linear`. The textures take about a quarter less room, but shimmer when they are far away.
+**Export > Texture format** is **Automatic** (CMPR where nothing is lost, RGB5A3 for soft transparency, IA8 or RGBA8 for normal maps) or **All CMPR**. CMPR alpha is only on or off, so with **All CMPR**:
+
+- Added light (glows) gets its transparency multiplied into the colours, which gives the same picture. Solid materials lose an alpha that nothing shows; where it said how much a surface reflects, the average is used.
+- Cut-outs such as leaves and flags keep the outline the game cuts anyway.
+- Textures that really blend, or are painted over another one, get hard edges, and the average of their transparency goes into the vertex alpha. The message after the export names them.
+- Normal maps have x in blue, y in green and 1 - x in red, and the materials read them from there. They only fit materials exported with this option.
+- `TShadow1` stays I8: the game draws the fighters' shadows into it.
+
+**Export > Export mipmaps** is on by default. Off, every TEX0 has one level, only the full-size picture, and the materials use the `Linear` MinFilter instead of `Linear_Mipmap_Linear`. The textures take about a quarter less room, but flicker on a real Wii when they are far away; Dolphin at a high resolution hides it. Keep it on for a stage you play on a console, and export models and textures with the same setting.
 
 - On, **Best (smallest)**: tries several strip layouts per polygon group and keeps the smallest.
 - On, **Basic**: one quick pass, as in versions up to 1.4.
@@ -70,7 +122,11 @@ The vertex data is written so that BrawlBox can edit it: every position, normal 
 
 Every material uses the layout of Brawl's own stages. Channel 0 takes its colour from the vertices and has clamped diffuse and spotlight attenuation. Its colour is `Enabled` on lit materials only. Channel 1 is off.
 `LightSetIndex` is 0 on every lit material and `FogIndex` is 0 on every material with `NU_fogColor`. Other materials have -1.
-The light set and fog that model.xmb picks for the model are written first in the exported SCN0, so index 0 is the right one.
+The light set and fog that model.xmb picks for a model exported by itself are written first in the SCN0, so index 0 is the right one. Models exported together share one layout: the sets they use come first, and LightSetIndex and FogIndex of each model point at its own set. Models of area 2 or 3 of a stage use the sets of `light_set_param_1.bin` or `_2.bin`, named `S01_Stage1` and so on. The message after the export lists the numbers. When light_set_param.bin says that it lights the stage, it is the source even while the view uses the headlight. The light channel of the Wii stops at 1, while the lights of a Smash 4 set can add up to 3. So each set is stored darker by one number (`stc_S00_Ring_set`: 1.7), and the shader of every lit material multiplies it back. **Models and SCN0 therefore belong together: export them again together, and do not mix them with files of versions before 1.44.** This also holds for a `.scn0` converted by itself; the models take part in it when **Include SCN0 lighting** is on.
+
+Fog in Smash 4 is a setting of each material (from where to where, and how strong). The SCN0 gets the straight line that fits best over the distances the model has from the fight camera. Materials with nearly the same fog share one, and the first fog of a light set has the number of that set. Extra ones come after them, so FogIndex can differ from LightSetIndex. The shadow that light 1 casts in the view is not in the export.
+
+Additive materials (light glows, the sun) have FogIndex -1: the Wii would add the fog colour over their whole square, and Smash 4 does not fog them either.
 
 - **Vertex colours: Lit by SCN0** (default) keeps the original vertex colours and leaves lighting to the SCN0. Turn off **Include SCN0 lighting** to use the one already in the stage.
 - **With lighting baked in** stores the light in the vertex colours. `LightSetIndex` is -1 and channel 0 is not enabled there, because the model would be lit twice.
@@ -138,16 +194,43 @@ Click an object, open the Material tab and press **Replace material...**. Pick o
 - The material brings its own name hash, so a `.mta` animation follows the new material and no longer plays for the old one on that object.
 - Undo works, in the form or with Ctrl+Z in Edit mesh.
 
+## Param files (render_param.bin, light_set_param.bin)
+
+**Stage** lists every open param file. Numbered ones (`render_param.bin`, `render_param_1.bin`, `render_param_2.bin`: one per area of a stage such as Castle Siege) stand side by side, at first with only the values that differ. Values have names where the meaning is known, most of them from the `param_labels` of Smash Forge; a tick box shows the rest as numbers. Files are only shown, not changed.
+
+`render_param.bin` can switch on a glow with a place, two sizes and a colour. The view draws it (switch: **Lights**), added to the picture with one strength on what is behind it and another on what stands in front. In Castle Siege's first area it is the blue light round the sun. How it fades from the inner to the outer size is a guess (a straight line); against a picture of the game its colour and place fit, and it is somewhat weaker. It is a screen effect of Smash 4, so exports do not have it. Choosing an area, or another `light_set_param` file, also picks the `render_param` with that number. The other values do not change the view.
+
+## Shaders on a real Wii
+
+Since 1.48.0 the first shader stage of a material without a bump map reads its texture, as in Brawl's own stages, and a stage that would only multiply by white is left out. The colors are the same as before. Blended parts that hide nothing are listed before grates and glass, so holes do not hide what is behind them. Together with mipmaps this is what made the platforms of a Delfino Plaza port stop flickering on a console.
+
+**Platforms** (a model with `ashiba`, `dodai` or `platform` in its name) also get the depth settings of Brawl's own: the depth test comes before the texture, there is no alpha test on blended parts, and the parts are drawn in the order solid, grates, parts with two textures, shadow. What is behind a hole and drawn later is hidden there, as in Brawl.
+
+## Fix flickering on a real Wii
+
+**File > Fix flickering on a real Wii…**, also in the Export tab for `.brres`, does all this for `.pac`, `.brres` and `.mdl0` files that exist already and saves copies in a new folder: it adds mipmaps where they are missing (in a `.brres` with nothing but textures), does the BrawlBox repair below, sets materials whose number of stages differs from their shader, puts the texture in the first stage, and gives platforms the settings above. Choose the `.pac`, or the models and their textures together. If a stage would get bigger than Brawl's own Delfino Plaza (5,945,216 bytes unpacked), some large textures become half as wide and high, bump textures first and platform textures last; the message names them. Small cut-out CMPR textures such as grates change to RGB5A3.
+
+## Repair models saved by BrawlBox
+
+BrawlBox v0.77 saves the indirect setting of shader stage n in register `0x10 + 2n` instead of `0x10 + n`. In every shader it saves, stage 1 is then never set (nor 3, 5 and so on). That stage usually reads the texture, and it keeps whatever was drawn before it. Dolphin leaves an indirect lookup without an active indirect stage out; a real Wii shows noise or holes. So a model can look right in Dolphin and BrawlBox and be broken on the console.
+
+**File > Repair models saved by BrawlBox…** (also in the **Export** tab) takes `.mdl0`, `.brres` and `.pac` files (compressed parts are unpacked and packed again) and writes repaired copies. It also fixes texture filters: a material that filters between mipmaps (Linear_Mipmap_Linear and the like) while its texture has only one level gets the plain filter. No layer in Brawl's own Delfino Plaza has that combination, and the Wii can show stripes, holes or washed out colours with it when the texture is drawn small. It comes from models exported with mipmaps next to textures without them. The textures are looked up in all files chosen together, so choose the `.pac` or the `.brres` with the textures too when you repair a loose `.mdl0`. Only the wrong register numbers and filters change: sizes, other settings, textures and names stay. Do this after the last save in BrawlBox, because the next shader edit there brings the fault back.
+
+## All models in one .brres
+
+With several models open, **Export > All models in one .brres** writes one file in place of a folder for each model. Every model keeps its own MDL0, bones and animations. Pictures that are the same in several models are stored once under one name, and different ones never share a name. The SCN0 is stored once and has the light set of every model; the message after the export says which model uses which number. **Polygons: Everything shown** exports the models that are switched on, so one area of a stage can be exported by itself. Checked by opening the file with BrawlBox 0.77's own code: no missing texture, no name twice.
+
 ## Import objects
 
 Pick a `.nud`, `.mdl0` or `.brres`, tick the objects you want, and press Import. They become part of the open model: you can move, merge, delete and re-rig them, undo works, and every export has them.
 
-- `.nud`: the app takes the `.nut` and `.vbn` with the same name from the same folder by itself. In a browser, pick them together. Materials come along unchanged.
+- `.nud`: the app takes the `.nut`, `.vbn` and `.xmb` with the same name from the same folder by itself. In a browser, pick them together. Materials come along unchanged.
 - `.mdl0` (versions 8 to 11): add the `.brres` or `.tex0` files with its textures. A texture that the open model already has under that name is used by itself. A missing one shows as a grey checker with the right name.
 - **Follow bone**: the bone of the same name (`StgDolpic_transChikei` and `XDolpic_transChikei_O_OBJ_O_HIR` count as the same), or the nearest parent that exists, or one bone you choose. Weights to several bones are kept when all of those bones are here and the size is 1.
 - **Place**: where the objects were in their own model, or the middle of the view. **Size** scales them.
 - Brawl materials become plain Smash 4 materials: the main texture with its wrap and movement, vertex colours, shader brightness, blending, alpha test, culling, lit or unlit. Fog and brightness for lit ones are copied from the materials this model uses most. Extra texture layers (reflections, second textures) and per-stage TEV effects are left out.
-- **Save .nud** also writes a `.nut` with every texture of the model when textures were imported. The original textures are copied byte for byte. This was checked by reading the files back, not in the game.
+- **model.xmb** holds settings for a whole model, not for one object: light set, drawing order, draw range, shadow caster and so on. The menu in the import form has **None**, the one of this model, of the objects, of every other open model and of files added with **Open .xmb…**, **Merge several**, and a standard one (the file that 119 of the 394 models in the game's Brawl stages share, with every number 0). **Merge several** lists the settings that differ and which value to keep; at first it keeps the first value that is not the standard one. The result is written in the layout of the game's files: rewriting all 490 `model.xmb` of the Brawl stages gives the same bytes. **model.xmb…** in the Meshes tab does the same without importing objects, and saves the file by itself. Undo puts the old one back.
+- **Save .nud** under Edit mesh writes the model's `.xmb` beside the `.nud`, and also a `.nut` with every texture of the model when textures were imported. The original textures are copied byte for byte. This was checked by reading the files back, not in the game.
 - Compressed files and objects that keep their vertices inside the draw list are not read. Open those in BrawlBox and save them again first.
 
 ## Editing meshes
@@ -325,6 +408,7 @@ Install Node.js 22.12 or later, then in this folder:
 |---|---|
 | `main.js` | Window, menu, command line, saving |
 | `preload.js` | The bridge between the page and `main.js` |
+| `src/coll.js` | `.lvd` collision to a Brawl `.coll`, and a reader for `.coll` |
 | `src/formats.js` | Parsers: NUD, NUT (GX2 detiling, BC1-5), VBN, OMO, LIGH, LVD, XMB, param |
 | `src/uv.js` | UV editor |
 | `src/edit.js` | Mesh editor: selection, handles, panel, undo |
@@ -339,6 +423,18 @@ Install Node.js 22.12 or later, then in this folder:
 | `tools/test-export.js` | Export test |
 
 To ship without the sample stage, delete `src/sample/` and the **Open the sample stage** button in `src/index.html` and its menu entry in `main.js`.
+
+## Light files without a model
+
+Open `light.bin`, `light2.bin`, `light_set_param.bin` or other param files by themselves and the viewer shows a grey ball lit by them, with the numbers under **Lights** and **Stage**. Open a model afterwards and the same light files stay open for it. The ball is never exported.
+
+**Lights > Source** lists each file: the animated `light.bin`, `light.bin` and `light2.bin` files that only hold fixed lights, and `light_set_param.bin`. When a stage has several, such as `light_set_param_1.bin` and `_2.bin` in Castle Siege, **File** switches between them; a model named `S01` or `S02` there starts with its own. Each can be converted to `.scn0`.
+
+`light.bin` and `light2.bin` can light the view together: open both, at once or one after the other, and they are combined. **Add light2.bin** under the source turns the second one on or off, and works with `light_set_param.bin` and an animated `light.bin` as well. The added lights are numbers 5 and up, each with its own tick box. Exports use the same combination, and one more button converts it to a single `.scn0`.
+
+**Castle Siege** has `light.bin` and `light2.bin`, and a `light_set_param.bin` for each of its three places. The stage opens as in the game: one place at a time (**Area**, beside the camera), lit by its own `light_set_param.bin`, with the matching collision, camera and the shadows that light 1 casts on the platforms. This was compared with a picture of the game: adding `light.bin` and `light2.bin` to it makes the stage far too bright, so what the game uses them for is not known. They stay open and can be added with a tick. **Shadows cast by light 1** also works in other stages; exports do not contain these shadows.
+
+A fixed-light file has no ambient light. On a model the ambient light then comes from the open `light_set_param.bin`, or is a neutral grey. On the ball it is always a dim grey.
 
 ## light.bin layout (big endian)
 
@@ -373,6 +469,8 @@ A set is 4 lights of 28 bytes and one u32 mask (meaning unknown). A light is:
     0x00410000   the second texture blends in by its alpha * vertex alpha
     0x00440000   the second texture multiplies the first
     0x00800000   layered textures with NU_colorSampler2UV: the first over the second by the first's alpha, or the second on top when the first is opaque
+
+Castle Siege and Palutena's Temple have a different `light.bin` in `param`: a param file (starts with `FFFF0000`) with one group of three lights. Each is the direction the light travels (three floats), then hue in degrees and saturation and value in percent (whole numbers). A direction of (1, 1, 1) with value 0 is an unused slot, and three zeros follow whose meaning is unknown. The numbers do not say what the game lights with it.
 
 `light2.bin` is a LIGH file of version 0: two directional lights, each a direction and a hue, saturation and value.
 Some files are zlib-compressed (they start with 78 9C or 78 DA) and are unpacked on opening. The `packed` file beside a stage repeats files that are also stored separately.
