@@ -200,6 +200,22 @@ Click an object, open the Material tab and press **Replace material...**. Pick o
 
 `render_param.bin` can switch on a glow with a place, two sizes and a colour. The view draws it (switch: **Lights**), added to the picture with one strength on what is behind it and another on what stands in front. In Castle Siege's first area it is the blue light round the sun. How it fades from the inner to the outer size is a guess (a straight line); against a picture of the game its colour and place fit, and it is somewhat weaker. It is a screen effect of Smash 4, so exports do not have it. Choosing an area, or another `light_set_param` file, also picks the `render_param` with that number. The other values do not change the view.
 
+## Open Brawl's own files
+
+**Open files**, dropping files on the window and **Open folder** also take Brawl's `.mdl0`, `.brres` and `.pac` (versions 8 to 11 of MDL0; LZ77-compressed parts are unpacked). Every model in them becomes a model of its own, with bones, names and textures, and works with all tools here.
+
+- **Look:** each polygon is drawn with the TEV shader, blending, alpha test, depth settings, texture filters and drawing order its file has (`src/wii.js` turns the TEV stages, indirect textures included, into GLSL). When a material, its vertex colours or a turned UV set is edited, that polygon is drawn with the converted material instead, the one the exports write. **Material** shows both, and **Show Wii TEV shader** the real one.
+- **Motion:** CHR0 (bones) and SRT0 (moving textures) play. PAT0, CLR0, VIS0 and SHP0 are not played.
+- **Light:** the light sets of an SCN0 are used, for each material its LightSetIndex and FogIndex. Without an SCN0 it is the neutral headlight.
+- **Missing textures** are a grey checker. A `.brres`, `.pac` or `.tex0` with the textures that is opened next fills them in. Its own models are not opened then.
+- **Exports** write new materials: one texture with light, blending and alpha test. Extra stages and second textures are left out. The opened file never changes.
+
+## LODBias
+
+**LODBias** in the Export tab goes into every texture layer of the exported materials, except shadows and reflections. It starts at -2, which most mipmapped layers of Brawl's own Delfino Plaza have; before 1.51.0 it was always 0. Lower is sharper, higher is softer, and a sharper setting can bring back some flicker on a console. It needs mipmaps: without them the Wii has nothing to choose from.
+
+A model opened from a Brawl file keeps the LODBias of its own textures. The 3D view shows it, and **Material** has a field for each texture, which also says when the value has no effect (no mipmaps, or a MinFilter that ignores them). A `.nud` in the 3D view is drawn as in Smash 4, without the export setting.
+
 ## Shaders on a real Wii
 
 Since 1.48.0 the first shader stage of a material without a bump map reads its texture, as in Brawl's own stages, and a stage that would only multiply by white is left out. The colors are the same as before. Blended parts that hide nothing are listed before grates and glass, so holes do not hide what is behind them. Together with mipmaps this is what made the platforms of a Delfino Plaza port stop flickering on a console.

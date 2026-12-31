@@ -20,7 +20,7 @@ process.on('uncaughtException', e => fail('Something went wrong inside the app.'
 process.on('unhandledRejection', e => log('unhandled rejection', e));
 
 const SRC = path.join(__dirname, 'src');
-const EXT = new Set(['.nud', '.nut', '.vbn', '.xmb', '.omo', '.mta', '.lvd', '.bin']);
+const EXT = new Set(['.nud', '.nut', '.vbn', '.xmb', '.omo', '.mta', '.lvd', '.bin', '.mdl0', '.brres', '.pac', '.tex0']);
 const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.bin': 'application/octet-stream' };
 let win = null, lastDir = null;
 
