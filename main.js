@@ -20,7 +20,7 @@ process.on('uncaughtException', e => fail('Something went wrong inside the app.'
 process.on('unhandledRejection', e => log('unhandled rejection', e));
 
 const SRC = path.join(__dirname, 'src');
-const EXT = new Set(['.nud', '.nut', '.vbn', '.xmb', '.omo', '.mta', '.lvd', '.bin', '.mdl0', '.brres', '.pac', '.tex0']);
+const EXT = new Set(['.nud', '.nut', '.vbn', '.xmb', '.omo', '.mta', '.lvd', '.bin', '.mdl0', '.brres', '.pac', '.tex0', '.ptcl', '.efc', '.nus3bank', '.scn0']);
 const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.bin': 'application/octet-stream' };
 let win = null, lastDir = null;
 
@@ -37,7 +37,7 @@ function stageLight(paths) {
 }
 // Paths given on the command line, by "Open with", or by dropping files on the .exe.
 function filesFrom(args, cwd) {
-  const list = args.filter(a => a && !a.startsWith('-')).map(a => path.resolve(cwd, a)).filter(p => EXT.has(path.extname(p).toLowerCase()) && fs.existsSync(p) && fs.statSync(p).isFile());
+  const list = args.filter(a => a && !a.startsWith('-')).map(a => path.resolve(cwd, a)).filter(p => (EXT.has(path.extname(p).toLowerCase()) || /^packed$/i.test(path.basename(p))) && fs.existsSync(p) && fs.statSync(p).isFile());
   if (list.length === 1 && /\.nud$/i.test(list[0])) { // a lone model: bring the textures, bones and settings that sit beside it
     const dir = path.dirname(list[0]);
     for (const f of fs.readdirSync(dir)) if (/^model\.(nut|vbn|xmb|mta)$/i.test(f)) list.push(path.join(dir, f));
@@ -85,6 +85,8 @@ function menu() {
       { type: 'separator' },
       { label: 'Repair models saved by BrawlBox…', click: () => win && win.webContents.send('command', 'repair') },
       { label: 'Fix flickering on a real Wii…', click: () => win && win.webContents.send('command', 'flicker') },
+      { label: 'Fix animations for the game…', click: () => win && win.webContents.send('command', 'keys') },
+      { label: 'Pack a stage folder…', click: () => win && win.webContents.send('command', 'pack') },
       { label: 'Export…', accelerator: 'CmdOrCtrl+E', click: () => win && win.webContents.send('command', 'export') },
       { type: 'separator' }, { role: 'quit' }] },
     { label: '&View', submenu: [{ label: 'Edit mesh', accelerator: 'CmdOrCtrl+M', click: () => win && win.webContents.send('command', 'edit') }, { label: 'UV editor', accelerator: 'CmdOrCtrl+U', click: () => win && win.webContents.send('command', 'uv') }, { type: 'separator' }, ...(soft ? [{ label: 'Try the graphics card again', click: () => { app.relaunch({ execPath: process.env.PORTABLE_EXECUTABLE_FILE || process.execPath, args: process.argv.slice(1).filter(a => a !== '--' + SOFT).concat('--gpu') }); app.exit(0); } }, { type: 'separator' }] : []), { role: 'togglefullscreen' }, { role: 'zoomIn' }, { role: 'zoomOut' }, { role: 'resetZoom' }, { type: 'separator' }, { role: 'toggleDevTools' }] }

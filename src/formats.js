@@ -156,7 +156,7 @@ function assignRoles(m) { // low flag byte says which maps exist; the slot order
   m.tint = !(lo & 1) && (f >>> 28) !== 0xB && m.textures.length > 0 && !o.length && m.src > 0 && m.dst === 1; // but one that blends normally is a real surface coloured by its vertices, like the dark water round Delfino Plaza's town (its texture is plain white)
   if (m.tint) m.roles[0] = 'diffuse';
   m.helper = !(lo & 1) && (f >>> 28) !== 0xB && m.textures.length > 0 && !o.length && !m.tint;
-  m.times = m.roles.includes('blend') && ((f >>> 16 & 0xFF) === 0x44 || (f >>> 16 & 0xFF) === 0x93); // the second texture multiplies the first (moving light bands), where 0x41 blends by vertex alpha
+  m.times = m.roles.includes('blend') && ((f >>> 16 & 0xC0) === 0 /* a baked light map with a UV layout of its own, as on the walls of Temple */ || (f >>> 16 & 0xFF) === 0x44 || (f >>> 16 & 0xFF) === 0x93); // the second texture multiplies the first (moving light bands), where 0x41 blends by vertex alpha
   m.scrolls = !!(f & 0x800); // NU_*SamplerUV.zw is movement per second. Without this bit it is a fixed offset, often animated by an .mta.
   m.lit = (f >>> 24 & 0xF) >= 4; m.blendOn = !!(m.src || m.dst);
   m.zWrite = !m.blendOn; m.cut = m.alphaTest ? m.refAlpha & 255 : -1; // draw only alpha above this; settle() has the rest m.glow = !!(lo & 0x80);
@@ -176,7 +176,7 @@ const diffuseColor = m => { const c = m.params.NU_diffuseColor || [1, 1, 1, 1]; 
 function opaque(t) { if (t.opaque === undefined) { const px = decodeTex(t); t.opaque = true; for (let i = 3; i < px.length; i += 4) if (px[i] < 250) { t.opaque = false; break; } } return t.opaque; }
 // ---------------------------------------------------------------- MTA (material animation)
 function parseMTA(u8) {
-  if (td.decode(u8.subarray(0, 4)) !== 'MTA4') throw Error('Not an MTA file'); const r = new R(u8), U = o => r.v.getUint32(o), H = o => r.v.getUint16(o), F = o => r.v.getFloat32(o);
+  if (!u8.length) throw Error('This file is empty'); if (!/^MTA[234]$/.test(td.decode(u8.subarray(0, 4)))) throw Error('Not an MTA file'); const r = new R(u8), U = o => r.v.getUint32(o), H = o => r.v.getUint16(o), F = o => r.v.getFloat32(o);
   const m = { version: U(4), header: U(8), start: U(12), end: U(16), fps: U(20) || 60, mats: [], vis: [] };
   for (let i = 0, n = U(24), at = U(28); i < n; i++) { const e = U(at + i * 4), x = { name: r.str(U(e)), hash: U(e + 4), hash2: U(e + 28), props: [], pat: null }; if (x.name && matHash(x.name) === x.hash) heard.set(x.hash, x.name);
     if (u8[e + 16]) { const q = U(U(e + 20)); if (q) { x.pat = { tex: U(q), frames: U(q + 12) + 1, keys: [] }; for (let k = 0, c = U(q + 4), o = U(q + 8); k < c; k++) x.pat.keys.push({ tex: U(o + k * 8), frame: U(o + k * 8 + 4) }); } }
@@ -224,17 +224,19 @@ function parseNUT(u8) {
   }
   return { magic, textures: out };
 }
-const blk = f => f === 'RGBA' ? 4 : f === 'BC1' || f === 'BC4' ? 8 : 16;
+const blk = f => f === 'RGBA' ? 4 : f === '565' || f === 'RG8' ? 2 : f === 'R8' ? 1 : f === 'BC1' || f === 'BC4' ? 8 : 16;
 const levelSize = (w, h, f) => f === 'RGBA' ? w * h * 4 : ((w + 3) >> 2) * ((h + 3) >> 2) * blk(f);
 function untile(src, w, h, fmt, g, slice, into) { // into: the other way, from plain rows into tiles
   // GX2 (AMD R600) 2D/1D thin tiling, 2 pipes / 4 banks
-  const bpe = blk(fmt), bpp = bpe * 8, bc = fmt !== 'RGBA', W = bc ? (w + 3) >> 2 : w, H = bc ? (h + 3) >> 2 : h, out = new Uint8Array(W * H * bpe);
+  const bpe = blk(fmt), bpp = bpe * 8, bc = fmt[0] === 'B', W = bc ? (w + 3) >> 2 : w, H = bc ? (h + 3) >> 2 : h, out = new Uint8Array(W * H * bpe);
   const pitch = g.pitch, sliceBytes = g.imageSize / Math.max(1, g.depth), tm = g.tileMode, pSw = (g.swizzle >> 8) & 1, bSw = (g.swizzle >> 9) & 3;
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
     let px;
     const x0 = x & 1, x1 = x >> 1 & 1, x2 = x >> 2 & 1, y0 = y & 1, y1 = y >> 1 & 1, y2 = y >> 2 & 1;
     if (bpp === 32) px = x0 | x1 << 1 | y0 << 2 | x2 << 3 | y1 << 4 | y2 << 5;
     else if (bpp === 64) px = x0 | y0 << 1 | x1 << 2 | x2 << 3 | y1 << 4 | y2 << 5;
+    else if (bpp === 16) px = x0 | x1 << 1 | x2 << 2 | y0 << 3 | y1 << 4 | y2 << 5;
+    else if (bpp === 8) px = x0 | x1 << 1 | x2 << 2 | y1 << 3 | y0 << 4 | y2 << 5;
     else px = y0 | x0 << 1 | x1 << 2 | x2 << 3 | y1 << 4 | y2 << 5;
     const el = px * bpe; let a;
     if (tm === 0 || tm === 1) a = (y * pitch + x) * bpe + slice * sliceBytes;
@@ -339,7 +341,7 @@ function poseAt(vbn, omo, frame) { // local TRS per bone, interpolated between w
 const LIGHT_SETS = ['Fighter', ...Array.from({ length: 16 }, (_, i) => 'Stage ' + i)];
 function parseLIGH(u8) {
   const r = new R(u8); if (td.decode(u8.subarray(0, 4)) !== 'LIGH') throw Error('Not a light.bin file');
-  r.p = 4; const version = r.u32(), count = r.u32(), step = Math.max(1, r.u32()), start = r.u32(), stride = (u8.length - start) / count;
+  r.p = 4; const version = r.u32(), count = r.u32(), step = version < 5 ? 1 /* Pilotwings' older file has no such number */ : Math.max(1, r.u32()), start = r.u32(), stride = (u8.length - start) / count;
   const V = r.v;
   const sample = (fr, set, li) => { const a = start + stride * fr + (set * 29 + li * 7) * 4; return { on: V.getInt32(a), dir: [V.getFloat32(a + 4), V.getFloat32(a + 8), V.getFloat32(a + 12)], hsv: [V.getFloat32(a + 16), V.getFloat32(a + 20), V.getFloat32(a + 24)], at: a }; };
   const mask = (fr, set) => V.getUint32(start + stride * fr + (set * 29 + 28) * 4);
@@ -391,7 +393,7 @@ function parseParam(u8) {
 // ---- names for the values of render_param.bin and light_set_param.bin. Most come from the param_labels of Smash Forge; the glow was checked with a picture of Castle Siege, whose sun stands where render_param.bin says
 const PN = {
   render_param: { groups: ['Shadows', 'Group 2', 'Reflections', 'Glow', 'Screen layers'], 0: { 3: ['Shadows', '0 off, 1 on'], 6: ['Shadow map bias'] },
-    2: { 16: ['Cube map'], 17: ['Screen reflection', '0 off, 1 on'], 20: ['Screen reflection strength'], 23: ['Reflection red', '', 'rgb'], 24: ['Reflection green'], 25: ['Reflection blue'], 26: ['Reflection strength'] },
+    2: { 16: ['Cube map'], 17: ['Screen reflection', '0 off, 1 on'], 20: ['Screen reflection strength'], 23: ['Reflection red', '', 'rgb'], 24: ['Reflection green'], 25: ['Reflection blue'], 26: ['Reflection strength'], 27: ['Glow shown', '0 off, 1 on. The glow only appears when this and “Glow” are both on'] },
     3: { 0: ['Glow', '0 off, 1 on'], 1: ['Glow strength', 'On what is behind the glow'], 2: ['Glow strength in front', 'On what stands in front of the glow'], 3: ['Glow outer size'], 4: ['Glow inner size'], 5: ['Glow X'], 6: ['Glow Y'], 7: ['Glow Z'], 8: ['Glow red', '', 'rgb'], 9: ['Glow green'], 10: ['Glow blue'], 46: ['Effects width'], 47: ['Effects height'] }, 4: { 64: ['2D characters', '0 off, 1 on'] } },
   light_set_param: { groups: ['General', 'Lights', 'Fog'], 0: { 0: ['Use these lights', '0: the game uses light.bin'], 4: ['Shadows'], 7: ['Fresnel light'], 8: ['Fresnel sky hue', '', 'hsv'], 9: ['Fresnel sky saturation'], 10: ['Fresnel sky intensity'], 11: ['Fresnel ground hue', '', 'hsv'], 12: ['Fresnel ground saturation'], 13: ['Fresnel ground intensity'], 14: ['Fresnel sky angle'], 15: ['Fresnel ground angle'], 17: ['Fighter shadow hue', '', 'hsv'], 18: ['Fighter shadow saturation'], 19: ['Fighter shadow intensity'], 20: ['Stage casts shadows'], 21: ['Shadow hue', '', 'hsv'], 22: ['Shadow saturation'], 23: ['Shadow intensity'], 27: ['Fighter spotlight strength (unsure)'], 28: ['Fighter diffuse colour'], 29: ['Diffuse hue', '', 'hsv'], 30: ['Diffuse saturation'], 31: ['Diffuse intensity'], 32: ['Fighter ambient colour'], 33: ['Ambient hue', '', 'hsv'], 34: ['Ambient saturation'], 35: ['Ambient intensity'], 47: ['Specular, zoomed in'], 53: ['Diffuse, zoomed in (unsure)'], 56: ['Diffuse, zoomed in (unsure), 2'], 59: ['Specular, zoomed out'], 65: ['Diffuse, zoomed out'] } } };
 const paramBase = n => n.replace(/^.*[\\/]/, '').replace(/\.bin$/i, '').replace(/_\d+$/, '').toLowerCase();
@@ -402,7 +404,7 @@ function paramRows(name, groups) { // -> [{ title, rows: [{ name, note, col, v, 
     if (b === 'light_set_param' && i === 2 && k < g.entries * 3) { const e = k / 3 | 0; return row(`${e ? 'Fog set ' + (e - 1) : 'Fighter fog'} ${F3[k % 3]}`, true, '', k % 3 ? '' : 'hsv'); }
     const q = N[i] && N[i][k]; if (q) return row(...[q[0], true, q[1], q[2]]); const w = Math.round(g.stride); return row(g.entries > 1 && w === g.stride ? `Entry ${(k / w | 0) + 1}, value ${k % w + 1}` : `Value ${k + 1}`, false); }) })); }
 function renderParam(groups) { // what the viewer draws of a render_param.bin: the glow, usually round the sun
-  const v = groups[3] && groups[3].values.map(x => x.v); if (!v || v.length < 11 || !v.slice(1, 11).every(x => typeof x === 'number')) return null; return { glow: { on: v[0] === 1, back: v[1], front: v[2], outer: v[3], inner: v[4], pos: v.slice(5, 8), col: v.slice(8, 11) } }; }
+  const v = groups[3] && groups[3].values.map(x => x.v), sw = groups[2].values[27]; /* the glow has two switches. In the game Delfino Plaza has none although the one next to its settings is on; both are on only for Castle Siege's first area, the two Battlefields and the Umbra Clock Tower */ if (!v || v.length < 11 || !v.slice(1, 11).every(x => typeof x === 'number')) return null; return { glow: { on: v[0] === 1 && (!sw || sw.v === 1), back: v[1], front: v[2], outer: v[3], inner: v[4], pos: v.slice(5, 8), col: v.slice(8, 11) } }; }
 function lightDirFromEuler(rx, ry, rz) { // same convention light.bin bakes: returned vector points TOWARD the light
   const d = Math.PI / 180, [a, b, c] = [rx * d, ry * d, rz * d]; let x = 0, y = -Math.sin(a), z = Math.cos(a);
   [x, z] = [x * Math.cos(b) + z * Math.sin(b), -x * Math.sin(b) + z * Math.cos(b)]; [x, y] = [x * Math.cos(c) - y * Math.sin(c), x * Math.sin(c) + y * Math.cos(c)]; return [x, y, z];
@@ -423,14 +425,15 @@ function parseXMB(u8) {
 // ---------------------------------------------------------------- LVD
 function parseLVD(u8) {
   const r = new R(u8); r.p = 11; const L = { collisions: [], spawns: [], respawns: [], camera: [], blast: [], damage: [], items: [], shapes: [], points: [], counts: [] };
-  const base = () => { r.p += 13; const o = { name: r.str(r.p, 0x38) }; r.p += 0x39; o.sub = r.str(r.p, 0x40); r.p += 0x41; o.start = r.f(3); o.useStart = r.u8(); r.p++; o.unk1 = r.s32(); r.p++; o.unk2 = r.f(3); o.unk3 = r.s32(); r.p++; o.bone = r.str(r.p, 0x40); r.p += 0x40; return o; };
+  const base = () => { const iv = u8[r.p], ver = u8[r.p + 1]; r.p += 13; const o = { name: r.str(r.p, 0x38) }; r.p += 0x39; o.sub = r.str(r.p, 0x40); r.p += 0x41; o.start = r.f(3); if (ver < 3) { /* an older entry, as in Metroid's Pyrosphere25B_00.lvd */ o.useStart = 0; o.unk1 = 0; o.unk2 = [0, 0, 0]; o.unk3 = 0; o.bone = ''; o.old = iv < 3; return o; } o.useStart = r.u8(); r.p++; o.unk1 = r.s32(); r.p++; o.unk2 = r.f(3); o.unk3 = r.s32(); r.p++; o.bone = r.str(r.p, 0x40); r.p += 0x40; return o; };
   const shape = () => { r.p++; const s = { type: r.u32(), v: r.f(4), pts: [] }; r.p += 2; for (let n = r.u32(); n--;) { r.p++; s.pts.push(r.f(2)); } return s; };
   const sec = (list, fn) => { r.p; const n = r.u32(); L.counts.push(n); for (let i = 0; i < n; i++) { const o = base(); fn(o); list.push(o); } r.p++; };
   const vecs = () => { r.p++; const a = []; for (let n = r.u32(); n--;) { r.p++; a.push(r.f(2)); } return a; };
-  sec(L.collisions, o => { o.flags = [r.u8(), r.u8(), r.u8(), r.u8()]; o.verts = vecs(); o.normals = vecs(); r.p++; o.cliffs = []; for (let n = r.u32(); n--;) { const c = base(); r.p++; c.pos = r.f(2); c.angle = r.f32(); c.line = r.s32(); o.cliffs.push(c); } r.p++; o.mats = []; for (let n = r.u32(); n--;) { r.p++; const m = u8.slice(r.p, r.p + 12); r.p += 12; o.mats.push({ type: m[3], flags: m[10] }); } });
+  sec(L.collisions, o => { o.flags = [r.u8(), r.u8(), r.u8(), r.u8()]; o.verts = vecs(); o.normals = vecs(); r.p++; o.cliffs = []; for (let n = r.u32(); n--;) { const c = base(); r.p++; c.pos = r.f(2); c.angle = r.f32(); if (c.old) { delete c.old; c.line = 0; let bd = Infinity; o.verts.slice(1).forEach((v, i) => o.verts.slice(i, i + 2).forEach(w => { const d = Math.hypot(w[0] - c.pos[0] + o.start[0], w[1] - c.pos[1] + o.start[1]); if (d < bd) { bd = d; c.line = i; } })); } else c.line = r.s32(); o.cliffs.push(c); } o.mats = []; if (o.old) { delete o.old; o.mats = o.normals.map(() => ({ type: 0, flags: 0 })); return; } r.p++; for (let n = r.u32(); n--;) { r.p++; const m = u8.slice(r.p, r.p + 12); r.p += 12; o.mats.push({ type: m[3], flags: m[10] }); } });
   const pt = o => { r.p++; o.pos = r.f(2); }, bd = o => { r.p++; [o.left, o.right, o.top, o.bottom] = r.f(4); };
   sec(L.spawns, pt); sec(L.respawns, pt); sec(L.camera, bd); sec(L.blast, bd);
-  try { for (let i = 6; i < 12; i++) { const n = r.u32(); L.counts.push(n); if (n) return L; r.p++; }
+  for (const l of [L.spawns, L.respawns, L.camera, L.blast]) l.forEach(o => { delete o.old; }); L.enemies = []; if (u8[4] < 5) { L.end = r.p; return L; } // the older kind has no more than this
+  try { for (let i = 6; i < 12; i++) { const n = r.u32(); L.counts.push(n); if (n && i === 6) { /* enemy generators (the fortress of Final Destination): each entry starts with its name and place, and shapes of different length follow */ for (let k = 0, q = r.p; k < n && q < u8.length - 0xC0; q++) if (u8[q + 4] === 0x77 && u8[q + 5] === 0x35 && u8[q + 6] === 0xBB && u8[q + 7] === 0x75) { r.p = q; L.enemies.push(base()); q = r.p; k++; } return L; } if (n) return L; r.p++; }
     sec(L.damage, o => { r.p++; o.type = r.u32(); o.v = r.f(7); r.p += 5; });
     sec(L.items, o => { r.p++; o.id = r.u32(); r.p += 2; o.sections = []; for (let n = r.u32(); n--;) { r.p++; o.sections.push(shape()); } });
     sec(L.shapes, o => { r.p++; o.id = r.u32(); o.shape = shape(); });
@@ -464,7 +467,7 @@ function hsv(h, s, v) { h = ((h % 360) + 360) % 360 / 60; const c = v * s, x = c
 
 function detect(name, u8) {
   const m = td.decode(u8.subarray(0, 4)), n = name.toLowerCase();
-  if (m === 'NDP3' || m === 'NDWD') return 'nud'; if (['NTWU', 'NTP3', 'NTWD'].includes(m)) return n.includes('cube') ? 'cube' : 'nut'; if (m === 'VBN ' || m === ' NBV') return 'vbn'; if (m === 'OMO ') return 'omo'; if (m === 'LIGH') return u8.length >= 8 && !u8[7] && !u8[6] ? 'light2' : 'light'; if (m === 'XMB ') return 'xmb'; if (m === 'MTA4') return 'mta';
+  if (m === 'NDP3' || m === 'NDWD') return 'nud'; if (['NTWU', 'NTP3', 'NTWD'].includes(m)) return n.includes('cube') ? 'cube' : 'nut'; if (m === 'VBN ' || m === ' NBV') return 'vbn'; if (m === 'OMO ') return 'omo'; if (m === 'LIGH') return u8.length >= 8 && !u8[7] && !u8[6] ? 'light2' : 'light'; if (m === 'XMB ') return 'xmb'; if (/^MTA[234]$/.test(m)) return 'mta';
   if (td.decode(u8.subarray(6, 10)) === 'LVD1' || n.endsWith('.lvd')) return 'lvd'; if (u8[0] === 255 && u8[1] === 255 && !u8[2] && !u8[3]) { if (n.includes('light_set')) return 'lightset'; if (/^render_param/.test(n.replace(/^.*[\\/]/, ''))) return 'render'; try { if (/light/.test(n) && isFixedLights(parseParam(u8))) return 'lightfix'; } catch (e) { /* some other param file */ } return 'param'; } return null;
 }
 // How far the normal map moves the diffuse texture. Shader E2 with plain transparency (dst 1) is a pane of glass: the game shows its texture undistorted there. On water (dst 2) it ripples.

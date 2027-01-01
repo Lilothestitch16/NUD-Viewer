@@ -222,9 +222,21 @@ Since 1.48.0 the first shader stage of a material without a bump map reads its t
 
 **Platforms** (a model with `ashiba`, `dodai` or `platform` in its name) also get the depth settings of Brawl's own: the depth test comes before the texture, there is no alpha test on blended parts, and the parts are drawn in the order solid, grates, parts with two textures, shadow. What is behind a hole and drawn later is hidden there, as in Brawl.
 
+## Animations that go wrong in the game
+
+Brawl has a compact key format, 6 bytes a key, that holds the frame as a signed number up to 1,023. BrawlBox writes it up to frame 2,047, and so did **Optimize animation** here up to version 1.58.0. BrawlBox plays such an animation, but the game takes the last key for a negative frame, thinks the animation is over and holds its last value. Delfino Plaza's terrain turned on its way from area 1 to 3 and from 10 to 1, but did not move along.
+
+BrawlBox also has a list format, with one value for each frame, and uses it for a rotation with a key on a third of the frames or more. The game reads one value more than BrawlBox writes: on the last frame, where the animation stops and holds, the part gets a turn that belongs to another axis or bone. Delfino Plaza's terrain tipped over on arriving in area 5 or 8. Since 1.61.0 exports keep rotations below that number of keys, unless you choose a key on every one to three frames or baked animations. Where a long part would need more, it may be a little further off than the limit.
+
+Delfino Plaza's flights between areas have the same path in both games, but Brawl waits 119 frames before the terrain leaves, and Smash 4 does not. The platforms follow Brawl's times, so with the Smash 4 files the terrain left too early and cut through them. Since 1.62.0 **Brawl flight timing** in the Export tab, on by default, writes the terrain and light animations of these flights with that wait, 1,200 frames long. The two flights from area 1 already match. **Fix animations for the game…** does the same to a stage file that exists already.
+
+The compact format is used in exports only up to frame 1,023, with the time scale of Brawl's own files. Longer animations get the 12-byte format, written so that BrawlBox keeps it when it saves the file. **File > Fix animations for the game…** repairs `.pac` and `.brres` files that exist already and saves copies in a new folder. Nothing else in them changes. In the web version the button is in the Export tab for `.brres`.
+
 ## Fix flickering on a real Wii
 
-**File > Fix flickering on a real Wii…**, also in the Export tab for `.brres`, does all this for `.pac`, `.brres` and `.mdl0` files that exist already and saves copies in a new folder: it adds mipmaps where they are missing (in a `.brres` with nothing but textures), does the BrawlBox repair below, sets materials whose number of stages differs from their shader, puts the texture in the first stage, and gives platforms the settings above. Choose the `.pac`, or the models and their textures together. If a stage would get bigger than Brawl's own Delfino Plaza (5,945,216 bytes unpacked), some large textures become half as wide and high, bump textures first and platform textures last; the message names them. Small cut-out CMPR textures such as grates change to RGB5A3.
+**File > Fix flickering on a real Wii…**, also in the Export tab for `.brres`, does all this for `.pac`, `.brres` and `.mdl0` files that exist already and saves copies in a new folder: it adds mipmaps where they are missing (in a `.brres` with nothing but textures), does the BrawlBox repair below, sets materials whose number of stages differs from their shader, puts a texture in the first stage, and gives platforms the settings above. Choose the `.pac`, or the models and their textures together. If a stage would get bigger than Brawl's own Delfino Plaza (5,945,216 bytes unpacked), some large textures become half as wide and high, bump textures first and platform textures last; the message names them. Small cut-out CMPR textures such as grates change to RGB5A3.
+
+Every shader reads a texture in its first stage afterwards, materials that blend two textures and tinted ones included. On a real Wii, Delfino's hills went from bright to dark and back exactly where a material still began without one. The picture stays the same; stages are only put in another order. BrawlBox v0.77 brings the wrong registers back each time a shader is edited in it, so do this last, on the finished `.pac`.
 
 ## Repair models saved by BrawlBox
 
@@ -334,6 +346,8 @@ A name is made of the Maya material and the settings of the shader:
 
 So the end of a name is mostly known from the material itself, and the start was searched for: numbered Maya names, the objects' names, and Japanese and English words. A name counts only if it gives the exact hash and fits the blending, alpha test and culling. Delfino Plaza's names also come from Brawl: its `STGDOLPIC.PAC` names each part `object__material`, and Smash 4 kept many of those material names (`ashibaPomp`, `houseKabeA`, `treeDoubleSide`). Known names that were left in the search as a check were found again without a mistake. A few names could still be a chance match.
 
+For the Wii U stages the search weighs every candidate by how common its parts are in the names of the same stage, and keeps it only if a chance match is much less likely. With 15% of the known names hidden, it found 327 of 397 again and got none wrong; with made-up hashes instead of real ones it gave one or two names. So of the names found this way, a handful at most should be wrong. The Omega forms of 39 stages (a second archive) were searched the same way: 252 more names, with one chance match among made-up hashes. Together 2,415 of the 4,110 different materials in the regular and Omega Wii U stages have a name. The others start with a word that is in no file of the stage, and a 32-bit hash is too short to tell the right word from thousands of others that fit as well.
+
 `src/names.js` has the names of 1,055 of the 1,592 different materials in the regular and Omega Brawl stages, and a few that only the `.mta` files use. Names in a `.mta` you open are added. F-Zero and Halberd have the most without a name. The Material tab shows the name, or the hash if it is not known.
 
 **Export > Material names**: **Original** writes the whole name, **Original, short** only the start (`yane`), and **Flags and number** the old `mat_A4011001_0C`, which is also used where the name is not known. Export the model and its SRT0 and PAT0 with the same choice, because Brawl matches them by material name.
@@ -360,6 +374,10 @@ IDs that the game shares between stages keep the names Smash Forge gives them, s
 ### Stages made of several models
 
 A bone whose name ends in `Position` is the place of another model: `Bell1Position` holds the bell, `suimenPosition` the sea, `DomePosition` the Halberd's hangar. In a stage the viewer puts each model there and moves it along. Models with an animation of their own name (`dyr_Halberd_set.omo`) start with it, and choosing the `_set` or `_loop` take for one part of a ship chooses it for the others. An export keeps every model on its own origin, as the game's files do.
+
+In Mario Circuit, Skyloft, Wuhu Island, Pilotwings and Lylat's Omega form the platform travels. Its model (`fix_` in the name) lies round the origin, the course has a place of its own, and `path.bin` says for each frame where on the course the platform is. The viewer moves the course by the inverse of that path, so it passes the platform as in the game. **Extras > Paths and cameras > Move the course past the platform** turns it off. It changes only the view, not an export.
+
+A material with destination blend 10 multiplies what is behind it. Only one does: the light and shadow painted over the gable of Suzaku Castle. No tool names this value, so that was concluded from its texture.
 
 Two forms of `.omo` data are worth knowing: a translation with flag byte 0x00 stores four floats for each frame (the last is 1.0), and rotation type 0x60 stores x, y, z and a range for z, with 16 bits for each frame.
 
@@ -390,15 +408,19 @@ Without MME the model shows in MMD with its first texture only.
 - MMD plays 30 frames per second, so every second `.omo` frame is used. MMD bones cannot scale, so scaling in an `.omo` is left out.
 - Shadow and placeholder meshes are left out unless **Placeholder meshes** is on under Lights. MMD has no use for them.
 
+**Key every** in a `.brres` is the least number of keys. The export looks at every frame of the `.omo` and adds keys where the motion needs them, so that no part of the model is more than 0.05 units off on any frame. Up to 1.57.0 a part that jumps from one place to another within one frame, like the shadow parts of Delfino Plaza's terrain, slid there over several frames and cut through the terrain. Beside such a jump the curve no longer swings past the part's place between two frames either, with any setting. The other formats still have exactly the keys you choose: use 1 frame there for parts that jump.
+
 **Reduce keyframes** (`.brres`) starts from every frame of the `.omo` and keeps only the keys that are needed, with new tangents for the curves between them. The number is a limit, in the model's units, on how far any part of the model may end up from its original place on any frame. After writing, the export says how many keys are left and what the largest difference was. Bones that carry something far away get a stricter limit by themselves. Turning this on replaces **Key every**.
 
-**Optimize animation** (`.brres`) stores keys in Brawl's smaller formats (4 or 6 bytes instead of 12) where they are exact enough, and leaves out values that are the same as the bone's rest pose in the MDL0. If you later change the rest pose of such a bone, the animation follows the new pose there. With **Bake animation** on, nothing is left out.
+**Optimize animation** (`.brres`) stores keys in Brawl's smaller formats (4 or 6 bytes instead of 12) where they are exact enough. With **Bake animation** on, nothing is left out.
 
 BrawlBox v0.77 plays curves a little differently from the Wii beside keys on neighbouring frames. Reduced curves stay within the limit both ways.
 
 **Rest pose** is how the bones stand in the exported model. **Current frame** and **Frame 0** take it from the `.omo`. **T-Pose** (`.brres`) takes the pose stored in the `.vbn`, with no animation; weighted parts are then exactly as they were modelled. The CHR0 moves the model the same way with any of them. Stage parts that only get their place from the animation sit where the `.vbn` has them, often at the centre, until the CHR0 plays. Without a `.vbn` there is only one pose.
 
-**Every bone in animations** (on by default) writes an entry for every bone of the skeleton. Bones that the `.omo` does not move hold the pose they have in the model. With it off, only the bones that the `.omo` moves are written, and **Optimize animation** also leaves out values that change nothing.
+**UseModelScale**, **UseModelRotate** and **UseModelTranslate** are always False in an exported CHR0. Up to 1.59.0 a bone that the `.omo` moves but does not turn, such as `transChikei`, had UseModelRotate on. Now the CHR0 has the value itself.
+
+**Every bone in animations** (on by default) writes an entry for every bone of the skeleton. Bones that the `.omo` does not move hold the pose they have in the model. With it off, only the bones that the `.omo` moves are written.
 
 **Euler filter** (`.brres`, on by default) keeps rotations from flipping. A CHR0 stores a rotation as three angles and blends between keys, but the same rotation can be written with many sets of angles. The filter follows the animation on every frame and always takes the set that continues the last one. Where the blend between two keys would still be more than 0.25 degrees off the real rotation, it adds a key. Delfino Plaza's moving platforms turn 18 degrees per frame: with a key every 10 frames and no filter, their spinning parts are up to 176 degrees off. With the option off, each key is only matched to the key before it, as in versions before 1.34.0. It works together with **Bake animation**, **Reduce keyframes** and **Optimize animation**.
 
@@ -436,6 +458,11 @@ Install Node.js 22.12 or later, then in this folder:
 | `src/shadow.js` | The TShadow1 texture for a `.brres` |
 | `src/names.js` | Names of known textures |
 | `src/pmx.js` | MikuMikuDance export: `.pmx`, `.vmd`, `.fx` and `.fxsub` |
+| `src/more.js` | Readers for packed, PATH, CMR0, NUS3BANK, SQB, EFC and PTCL files |
+| `src/extras.js` | The **Extras** tab |
+| `src/particles.js` | Plays the effects of a `.ptcl` |
+| `src/packnames.js` | File names inside the game's `packed` containers |
+| `src/lights.js` | Smash 4 light file writers and lights that turn with a bone |
 | `tools/test-export.js` | Export test |
 
 To ship without the sample stage, delete `src/sample/` and the **Open the sample stage** button in `src/index.html` and its menu entry in `main.js`.
@@ -451,6 +478,71 @@ Open `light.bin`, `light2.bin`, `light_set_param.bin` or other param files by th
 **Castle Siege** has `light.bin` and `light2.bin`, and a `light_set_param.bin` for each of its three places. The stage opens as in the game: one place at a time (**Area**, beside the camera), lit by its own `light_set_param.bin`, with the matching collision, camera and the shadows that light 1 casts on the platforms. This was compared with a picture of the game: adding `light.bin` and `light2.bin` to it makes the stage far too bright, so what the game uses them for is not known. They stay open and can be added with a tick. **Shadows cast by light 1** also works in other stages; exports do not contain these shadows.
 
 A fixed-light file has no ambient light. On a model the ambient light then comes from the open `light_set_param.bin`, or is a neutral grey. On the ball it is always a dim grey.
+
+## SCN0 names, light set 20 and fog 4
+
+Every `.scn0` made here, by itself or in a `.brres`, has the layout and names of Brawl's own Delfino Plaza:
+
+| Group | Names |
+|---|---|
+| Light sets | `stage00` to `stage19`, then `chara01` at NodeIndex 20, where Brawl takes the fighters' lights from. Sets the stage does not use have no lights |
+| Ambient lights | `stage01`, `chara01` |
+| Lights | `program`, `stageLight01`, `stageLight02` ..., `charaLight01`, `charaLight02` ... |
+| Fogs | `stage`, `chara` at RealIndex 4 and `trainer` at 5. Unused places before them are empty (`<null>` in BrawlBox) |
+
+`program` is the first light of `chara01`. It is a copy of Brawl's, which is the same in every scene of that stage. It is switched off, as in Brawl's 16 scenes. The first light of the stage and of the fighters has a highlight (SpecularEnabled, brightness 128), and NonSpecularLightID counts on after the last light. Smash 4 has no fog for the Pokémon Trainer, so `trainer` has the colour of `chara` and Brawl's distances, -100 to 3,000. `camera1` is Brawl's too: all 16 scenes have the same one. The numbers in further names count on when a stage has more light sets. A further fog of a set gets `_2`, and the fifth stage fog and later ones start at RealIndex 6. LightSetIndex and FogIndex of the materials follow these numbers. When you open a `.scn0`, a light that is switched off, such as `program`, is left out of the lighting and of the conversion to Smash 4 files.
+
+## .scn0 to light.bin, light_set_param.bin and light2.bin
+
+Open a `.scn0` (or a `.brres` or `.pac` with one) and use **Lights > Convert to Smash 4 light files**. It works from any open light source, not only a `.scn0`. `light.bin` holds the whole animation. `light_set_param.bin` and `light2.bin` hold one moment: the frame the timeline is on. Light sets go by name (`Stage0` to `Stage15`, `Fighter`, and Brawl's `stage00` to `stage15`, `chara01`), or by their order if the names say nothing.
+
+A Smash 4 set has room for three lights and the ambient light. If a `.scn0` set has more directional lights, the weakest are left out. Point lights have no counterpart and become directions.
+
+## Character lights
+
+**Lights > Character lights** has the lights that shine on fighters: light set 20 (`chara01`) of a `.scn0`, the Fighter set of `light.bin` and `light_set_param.bin`. Change their colour, strength and direction, add some (up to three with a direction, and one ambient) or remove them. Without a light file you can add them too, for the view. What you change stays the same for the whole animation, replaces the file's own character lights in every conversion and export, and **Back to the file's lights** undoes it.
+
+Models named like Brawl's fighters (`FitMario00`) or from a `fighter` folder are lit by them. Any other model can be: **Light another model with them**.
+
+## Lights on a bone
+
+Lights 1 to 3 of the stage and the character lights can each turn with the bone or not. The animation can be opened before or after: a `.omo`, or a Brawl `.chr0`, also on a Smash 4 model. If the same model is opened again with its animation, the lights stay on their bone. Many light files already turn their lights with the stage; **Only the bone turns them** leaves that out, so that they do not turn twice.
+
+**Make it a light animation** works out every frame and keeps the result as a light file of its own, under **Lights > File**. It no longer needs the bone or its model: the bone can be let go, the model closed or its animation changed. Its length is that of the bone's animation unless you type another; after the end of the animation the lights stay as they are. The conversions and `.brres` exports then use it like any other light file, and the file it was made from is still in the list.
+
+**Lights > Turn the lights with a bone** ties the stage lights to a bone of any open model. Pick the model, the bone and which lights follow it. These lights shine from a direction and have no place, so they follow the turning of the bone, not its moving. The view shows the result, and every conversion, the SCN0 in a `.brres` export included, gets it as a baked animation. At most 1,800 samples are written to a `.scn0` and 2,600 to a `light.bin`; longer animations are sampled more coarsely, so a light that snaps round within one frame turns over a few.
+
+### Optimize light animation
+
+**Lights > Optimize light animation** leaves out keys that are not needed: Off, 0.05°, 0.1° (the default), 0.5° or 1°. That is how far a light may point away from the full animation on any frame. It works for `.scn0` files, the SCN0 of a `.brres` export, and `light.bin`, which gets a sample every 10 frames at most, like the game's own, where straight lines between them are close enough. Colours of a `.scn0` that change keep a value for every frame, because the format has no keys for them.
+
+## Extras tab
+
+What a stage folder holds besides models, lights and collision:
+
+| File | What it does here |
+|---|---|
+| `packed` | Opens like a folder, and can be unpacked, changed and packed again (below) |
+| `path.bin` and other path and camera `.bin` files (`PATH`, `CMR0`) | Drawn in the view, ridden along, and saved as `.chr0` or `.csv` |
+| `.nus3bank` | Sounds: play, and export as `.wav` |
+| `.sqb` | Sequences: which sound label plays at which frame. The names of the labels are not in the stage folder |
+| `.efc` | The numbers and names of the stage's effects |
+| `.ptcl` | Effects, emitters, textures (`.png`) and meshes, and the particles play in the view (below) |
+| `.lvd` | Also the older version 4 (Metroid) and the enemy generators of the `End_f` stages, whose shapes are only partly read |
+
+## Packed files
+
+A stage's `packed` holds its files one after the other. Every folder takes 0x80 bytes of `CC`; every file is followed by at least 0x40 of them, up to a multiple of 0x80; an empty file is 0x80 of them with the same padding. Files of 1,024 bytes and more are zlib, except sounds. The container has no names, but the names in the game's own 38 (19 regular and 19 Omega stages) are known, and with them these rules give every position exactly: each of the 38 is rebuilt byte for byte the same.
+
+**Extras > Packed container**: **Unpack** saves the stage folder. **Replace** (in the list), **Replace files…** and **Replace from a folder…** put changed files in; files from a folder that are not in it yet are added. **Pack** writes the new `packed`, and `packed_index.csv` with the position and sizes of each file. Files that were not changed stay stored as they were. **Pack a stage folder…** (also in the File menu) makes one from any stage folder.
+
+The game's `resource` files list where each file of a container is. **Pack and update resource…** takes them and writes copies with the new positions and sizes. New files have no entry there and are not added; Sm4shExplorer can do that. The layout of `resource` was taken from the source of Sm4shExplorer and DTLS and tested with a file made after it, not with one from the game: keep a backup.
+
+## Particles
+
+With a stage open that has effects, **Particles** above the view turns them on and off. At first those play that the stage always runs (type 1 in `effect_locator.xmb`). Under **Extras > Effects** you can play any effect, at the places the stage has for it or in the middle, or all of them at once. A `.ptcl` opened by itself plays too. The rules are those of Nintendo's Eft library (`nw::eft`), with the values of the later version 66 worked out from all 996 emitters of the game: the matrices stored in them match those made here from the rotation and size.
+
+Played: all shapes particles come from, speed, gravity, drag, turning, size, colour and opacity over time, texture patterns and scrolling, up to three textures, distortion of one texture by another, key animations, child particles, trails, meshes, flicker, and the force fields but one. Left out: particles that bend the picture behind them (5 emitters), soft edges where they meet a wall, and the swirling force field (18 emitters). How the opacity is taken from a texture was worked out by looking at the results. The game starts most effects from its code, at moments the files do not tell. Exports have no particles.
 
 ## light.bin layout (big endian)
 
@@ -519,12 +611,12 @@ Fog colours come from `light_set_param.bin`, with the 0 to 10000 range used by t
 
 - BrawlBox v0.77 saves the indirect setting of TEV stage n in register `0x10 + 2n` instead of `0x10 + n`. From stage 8 on that is the screen's clip area, and Brawl then stops showing everything drawn afterwards, such as shadows and other XLU materials. The exporter reads bent textures in stages 0 to 7, stage 0 where it can, so a model saved again in BrawlBox keeps working.
 - `.nud` files hold material flags, not shader code. TEV shaders are rebuilt from the flags; the `.glsl` files are decompiled from those rebuilt shaders.
-- `.brres`: reflections are approximated, bump lighting follows the light of the exported frame, and weighted vertices are frozen in the rest pose.
-- Reduced CHR0 keys are checked on whole frames. Weighted parts are frozen in the CHR0's rest pose anyway, so they are measured as frozen.
+- `.brres`: reflections are approximated, and bump lighting follows the light of the exported frame.
+- Reduced CHR0 keys are checked on whole frames.
 - A position or rotation of (1, 1, 1) in a `.vbn` is a placeholder for a value that only the `.omo` has. Without an animation the viewer draws the bones with these stored values, as Smash Forge does, but keeps the meshes upright and in place. In a `.brres` a mesh always moves with its bone, so there only bones without meshes, on them or further down, get these values. **Export > Bones as stored in the .vbn** (off by default) writes them to every such bone and uses the T-Pose, so the bones stand as in Smash Forge. The meshes stay in place: their vertices are moved back by as much as their bone is off, and the CHR0 is corrected by the same amount. So the model and its CHR0 belong together: export both with the same setting, and do not mix them with files from before. In Omega Delfino Plaza this holds for the bells, the Shine Sprite and the seagulls.
 - `.brres`: bones whose `.vbn` rotation is (1, 1, 1) are written with rotation 1, 1, 1. Brawl reads that as 1 degree, so the bells and the Shine Sprite tilt by about a degree until the CHR0 plays. Jointed parts, like the seagulls' bodies and wings, get 0 instead, so that they fit together.
 
-- Third texture layers, fresnel, `NU_angleFadeParams` and `NU_lightMapColorOffset` are not used. Effects (`.ptcl`, `.efc`) and sound are not read.
+- Fresnel, `NU_angleFadeParams` and `NU_lightMapColorOffset` are not used. Particles are not exported.
 - Stage models that the game places by code, such as Pokémon Stadium's Pokémon, stand at the centre of the stage.
 
 ## Credits
