@@ -1,7 +1,7 @@
 {
   "name": "nud-viewer",
   "productName": "NUD Viewer",
-  "version": "1.62.0",
+  "version": "1.62.1",
   "description": "Viewer and converter for Super Smash Bros. for Wii U stage models",
   "author": "NUD Viewer",
   "private": true,
