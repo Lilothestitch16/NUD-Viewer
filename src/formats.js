@@ -297,7 +297,7 @@ function parseVBN(u8) {
   const le = td.decode(u8.subarray(0, 4)) === ' NBV', r = new R(u8, le); r.p = 4; const v = [r.u16(), r.u16()], n = r.u32(), types = [r.u32(), r.u32(), r.u32(), r.u32()], bones = [];
   for (let i = 0; i < n; i++) { const name = r.str(r.p, 64); r.p += 64; const type = r.u32(), parent = r.s32(), hash = r.u32(); bones.push({ name, type, parent: parent < 0 || parent >= n ? -1 : parent, hash, index: i }); }
   for (const b of bones) { b.t = r.f(3); b.r = r.f(3); b.s = r.f(3); b.q = b.r.every(x => x === 1) ? [0, 0, 0, 1] : eulerQ(b.r); if (b.t.every(x => x === 1)) { b.t0 = b.t; b.t = [0, 0, 0]; } /* (1, 1, 1) is a placeholder: the animation always gives such a bone its real position and rotation. Without one the model would sit one unit off, and the bells and the Shine Sprite would be turned by 57 degrees around every axis. b.t0 and b.r keep the stored numbers */ }
-  const vbn = { version: v, types, bones }; vbn.rest = worldMats(bones); vbn.inv = vbn.rest.map(M.inv); return vbn;
+  for (const b of bones) b.t = b.t.map(x => Number.isFinite(x) ? x : 0); /* two models of Smashville store bones of size 0 infinitely far away */ const vbn = { version: v, types, bones, sum: true }; vbn.rest = worldMats(poseAt(vbn, null, 0)); vbn.inv = vbn.rest.map(M.inv); return vbn;
 }
 
 // ---------------------------------------------------------------- OMO
@@ -311,28 +311,39 @@ function parseOMO(u8) {
     if (o.hasT) { if (tf & 0x20) { o.tm = 'const'; o.t0 = r.f(3); } else if (tf & 0x08) { o.tm = 'lerp16'; o.t0 = r.f(3); o.t1 = r.f(3); o.tk = k; k += 6; } else { o.tm = 'float'; o.tk = k; k += tf & 0x04 ? 12 : 16; /* without 0x04 a fourth value, 1.0, follows */ } }
     if (o.hasR) {
       if (rf === 0x70) { o.rm = 'const xyz'; o.r0 = r.f(3); } else if (rf === 0x60) { o.rm = 'lerp16 z'; o.r0 = r.f(3); o.r1 = r.f32(); o.rk = k; k += 2; } /* turns about one axis: only z moves */ else if (rf === 0x50) { o.rm = 'lerp16'; o.r0 = r.f(3); o.r1 = r.f(3); o.rk = k; k += 6; }
-      else if (rf === 0xA0) { o.rm = 'packed16'; o.rk = k; k += 8; } else { o.rm = 'float quat'; o.rk = k; k += 16; }
+      else if (rf === 0xA0) { o.rm = 'packed16'; o.rk = k; k += 8; } else if (rf === 0x30 || rf === 0x40 || rf === 0x90) { o.rm = rf === 0x30 ? 'three float' : rf === 0x40 ? 'three10' : 'three16'; o.rk = k; k += rf === 0x30 ? 13 : rf === 0x40 ? 4 : 7; } /* three of the four numbers and which one, the largest, was left out */ else { o.rm = 'float quat'; o.rk = k; k += 16; }
     }
     if (o.hasS) { if (sc === 2 || sc === 3) { o.sm = 'const'; o.s0 = r.f(3); } else { o.sm = 'lerp16'; o.s0 = r.f(3); o.s1 = r.f(3); o.sk = k; k += 6; } }
     o.bytes = k; nodes.push(o);
   }
   const V = r.v, g16 = (a, i) => V.getUint16(a + i * 2) / 65535, g32 = (a, i) => V.getFloat32(a + i * 4), W = (x, y, z) => Math.sqrt(Math.max(0, 1 - x * x - y * y - z * z));
+  const lastOf = o => { const n = Math.floor((u8.length - ko - o.key - o.bytes) / stride); return o.bytes && stride ? Math.max(0, n) : Infinity; }; /* some files end before their last frame */
   const sample = (o, fr) => {
+    fr = Math.min(fr, o.last ??= lastOf(o));
     const a = ko + stride * fr + o.key, out = {};
     if (o.hasT) out.t = o.tm === 'const' ? o.t0.slice() : o.tm === 'lerp16' ? [0, 1, 2].map(i => o.t0[i] + o.t1[i] * g16(a + o.tk, i)) : [0, 1, 2].map(i => g32(a + o.tk, i));
-    if (o.hasR) { if (o.rm === 'lerp16 z') { const q = [o.r0[0], o.r0[1], o.r0[2] + o.r1 * g16(a + o.rk, 0)]; out.q = [...q, W(...q)]; } else if (o.rm === 'float quat') out.q = [0, 1, 2, 3].map(i => g32(a + o.rk, i)); else if (o.rm === 'packed16') out.q = [0, 1, 2, 3].map(i => g16(a + o.rk, i) * 2 - 1); else { const q = o.rm === 'const xyz' ? o.r0.slice() : [0, 1, 2].map(i => o.r0[i] + o.r1[i] * g16(a + o.rk, i)); out.q = [...q, W(...q)]; } }
+    if (o.hasR) { if (o.rm === 'lerp16 z') { const q = [o.r0[0], o.r0[1], o.r0[2] + o.r1 * g16(a + o.rk, 0)]; out.q = [...q, W(...q)]; } else if (o.rm === 'float quat') out.q = [0, 1, 2, 3].map(i => g32(a + o.rk, i)); else if (o.rm[0] === 't') { const p = a + o.rk, R = Math.SQRT1_2, n = o.rm === 'three10' ? V.getUint32(p) : 0, q = o.rm === 'three float' ? [0, 1, 2].map(i => g32(p, i)) : o.rm === 'three16' ? [0, 1, 2].map(i => (g16(p, i) * 2 - 1) * R) : [n >>> 22, n >>> 12 & 1023, n >>> 2 & 1023].map(x => (x / 1023 * 2 - 1) * R); q.splice(o.rm === 'three10' ? n & 3 : V.getUint8(p + (o.rm === 'three16' ? 6 : 12)) & 3, 0, W(...q)); out.q = q; } else if (o.rm === 'packed16') out.q = [0, 1, 2, 3].map(i => g16(a + o.rk, i) * 2 - 1); else { const q = o.rm === 'const xyz' ? o.r0.slice() : [0, 1, 2].map(i => o.r0[i] + o.r1[i] * g16(a + o.rk, i)); out.q = [...q, W(...q)]; } }
     if (o.hasS) out.s = o.sm === 'const' ? o.s0.slice() : [0, 1, 2].map(i => o.s0[i] + o.s1[i] * g16(a + o.sk, i));
     return out;
   };
-  return { version: ver, flags, frames, stride, nodes, sample };
+  return { version: ver, flags, frames, stride, nodes, sample, sum: true };
 }
+// Smash 4 stores the size a bone has in the end, its parents' included: 0.35 on every bone of a guest in Smashville, 1.5 and then 4.5 on an Arwing. Here that becomes each bone's own size, as the math, BRRES and the other formats need it. mine(i): does bone i hold such a total
+function ownSizes(bones, mine) { const one = s => Math.abs(s[0] - 1) < 1e-6 && Math.abs(s[1] - 1) < 1e-6 && Math.abs(s[2] - 1) < 1e-6; if (bones.every(b => one(b.s))) return bones; const W = [], f = i => { if (W[i]) return W[i]; const b = bones[i]; if (b.parent < 0) return W[i] = M.trs([0, 0, 0], b.q, b.s); const P = f(b.parent); if (mine(i)) { const R = M.mul(P, M.trs([0, 0, 0], b.q, [1, 1, 1])), L = [0, 4, 8].map(k => Math.hypot(R[k], R[k + 1], R[k + 2])); if (L.some(x => Math.abs(x - 1) > 1e-6)) b.s = b.s.map((x, c) => L[c] > 1e-9 ? x / L[c] : 1); } return W[i] = M.mul(P, M.trs([0, 0, 0], b.q, b.s)); }; bones.forEach((_, i) => f(i)); return bones; }
+// The bones below a flight path at the top of the skeleton, the path itself included (the seagulls of Delfino Plaza); null when there is none
+const onPath = vbn => { const B = vbn.bones, path = i => /PathMotion/.test(B[i].name) && (B[i].parent < 0 || B[B[i].parent].hash === -1), l = B.map((_, i) => { for (let k = i, n = 0; k >= 0 && n++ < 999; k = B[k].parent) if (path(k)) return true; return false; }); return l.includes(true) ? l : null; };
+const totalSizes = pose => worldMats(pose).map(m => [0, 4, 8].map(k => Math.hypot(m[k], m[k + 1], m[k + 2])));
+function ownOmo(vbn, omo) { // the same animation with each bone's own size
+  if (!omo || !omo.sum || !vbn) return omo; const at = new Map(vbn.bones.map((b, i) => [b.hash, i])); if (!omo.nodes.some(n => n.hasS && at.has(n.hash) && !(n.s0 && !n.s1 && n.s0.every(x => x === 1)))) return { ...omo, sum: false }; const memo = new Map(), pose = f => { if (!memo.has(f)) { if (memo.size > 64) memo.clear(); memo.set(f, poseAt(vbn, omo, f)); } return memo.get(f); };
+  return { ...omo, sum: false, sample: (n, f) => { const v = omo.sample(n, f), i = at.get(n.hash); return v.s && i !== undefined ? { ...v, s: pose(Math.max(0, Math.min(omo.frames - 1, f)))[i].s.slice() } : v; } }; }
 function poseAt(vbn, omo, frame) { // local TRS per bone, interpolated between whole frames
-  const bones = vbn.bones.map(b => ({ parent: b.parent, t: b.t, q: b.q, s: b.s }));
+  const bones = vbn.bones.map(b => ({ parent: b.parent, t: b.t, q: b.q, s: b.s })); if (vbn.sum) ownSizes(bones, () => true); const sized = new Set();
   if (omo) {
     const n = omo.frames; let f = ((frame % n) + n) % n; const a = Math.floor(f), k = f - a, b = Math.min(a + 1, n - 1);
     for (const o of omo.nodes) { const i = vbn.bones.findIndex(x => x.hash === o.hash); if (i < 0) continue; const A = omo.sample(o, a), B = k ? omo.sample(o, b) : A, mix = (x, y) => x.map((v, j) => v + (y[j] - v) * k);
-      if (A.t) bones[i].t = mix(A.t, B.t); if (A.s) bones[i].s = mix(A.s, B.s);
+      if (A.t) bones[i].t = mix(A.t, B.t); if (A.s) { bones[i].s = mix(A.s, B.s); sized.add(i); }
       if (A.q) { let q = B.q; if (A.q.reduce((s, v, j) => s + v * q[j], 0) < 0) q = q.map(v => -v); q = mix(A.q, q); const l = Math.hypot(...q) || 1; bones[i].q = q.map(v => v / l); } }
+    if (omo.sum && sized.size) ownSizes(bones, i => sized.has(i));
   }
   return bones;
 }
@@ -448,7 +459,7 @@ const M = {
   id: () => [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
   mul(a, b) { const o = new Array(16); for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) o[c * 4 + r] = a[r] * b[c * 4] + a[4 + r] * b[c * 4 + 1] + a[8 + r] * b[c * 4 + 2] + a[12 + r] * b[c * 4 + 3]; return o; },
   trs(t, q, s) { const [x, y, z, w] = q; return [(1 - 2 * (y * y + z * z)) * s[0], 2 * (x * y + z * w) * s[0], 2 * (x * z - y * w) * s[0], 0, 2 * (x * y - z * w) * s[1], (1 - 2 * (x * x + z * z)) * s[1], 2 * (y * z + x * w) * s[1], 0, 2 * (x * z + y * w) * s[2], 2 * (y * z - x * w) * s[2], (1 - 2 * (x * x + y * y)) * s[2], 0, t[0], t[1], t[2], 1]; },
-  inv(m) { const a = m, d = [a[0], a[1], a[2], a[4], a[5], a[6], a[8], a[9], a[10]], det = d[0] * (d[4] * d[8] - d[5] * d[7]) - d[3] * (d[1] * d[8] - d[2] * d[7]) + d[6] * (d[1] * d[5] - d[2] * d[4]), k = 1 / det;
+  inv(m) { const a = m, d = [a[0], a[1], a[2], a[4], a[5], a[6], a[8], a[9], a[10]], det = d[0] * (d[4] * d[8] - d[5] * d[7]) - d[3] * (d[1] * d[8] - d[2] * d[7]) + d[6] * (d[1] * d[5] - d[2] * d[4]), k = 1 / det; if (!det) return [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]; /* a bone of size 0: what hangs on it shrinks to a point */
     const i = [(d[4] * d[8] - d[5] * d[7]) * k, (d[2] * d[7] - d[1] * d[8]) * k, (d[1] * d[5] - d[2] * d[4]) * k, (d[5] * d[6] - d[3] * d[8]) * k, (d[0] * d[8] - d[2] * d[6]) * k, (d[2] * d[3] - d[0] * d[5]) * k, (d[3] * d[7] - d[4] * d[6]) * k, (d[1] * d[6] - d[0] * d[7]) * k, (d[0] * d[4] - d[1] * d[3]) * k];
     const [x, y, z] = [a[12], a[13], a[14]]; return [i[0], i[1], i[2], 0, i[3], i[4], i[5], 0, i[6], i[7], i[8], 0, -(i[0] * x + i[3] * y + i[6] * z), -(i[1] * x + i[4] * y + i[7] * z), -(i[2] * x + i[5] * y + i[8] * z), 1]; },
   pt: (m, v) => [m[0] * v[0] + m[4] * v[1] + m[8] * v[2] + m[12], m[1] * v[0] + m[5] * v[1] + m[9] * v[2] + m[13], m[2] * v[0] + m[6] * v[1] + m[10] * v[2] + m[14]],
@@ -458,7 +469,7 @@ function qmul(a, b) { return [a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b
 function eulerQ(e) { const h = (v, i) => { const q = [0, 0, 0, Math.cos(v / 2)]; q[i] = Math.sin(v / 2); return q; }; return qmul(qmul(h(e[2], 2), h(e[1], 1)), h(e[0], 0)); } // Rz*Ry*Rx
 // The skeleton exactly as the .vbn stores it, placeholders included, like Smash Forge draws it. Only for showing bones and for the rest pose of a .brres: the meshes stand on the clean one
 const storedT = b => b.t0 && b.t.every(x => !x) ? b.t0 : b.t;
-const storedPose = vbn => vbn.bones.map(b => ({ parent: b.parent, t: storedT(b).slice(), q: b.r ? eulerQ(b.r) : b.q, s: b.s }));
+const storedPose = vbn => { const l = vbn.bones.map(b => ({ parent: b.parent, t: storedT(b).slice(), q: b.r ? eulerQ(b.r) : b.q, s: b.s })); return vbn.sum ? ownSizes(l, () => true) : l; };
 function quatE(q) { const [x, y, z, w] = q, s = 2 * (w * y - z * x); return Math.abs(s) > .9999999 ? [Math.atan2(2 * (x * w - y * z), 1 - 2 * (x * x + z * z)) , Math.sign(s) * Math.PI / 2, 0] : [Math.atan2(2 * (w * x + y * z), 1 - 2 * (x * x + y * y)), Math.atan2(s, Math.hypot(1 - 2 * (y * y + z * z), 2 * (w * z + x * y))), Math.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z))]; }
 function worldMats(bones) { const o = []; const f = i => o[i] || (o[i] = bones[i].parent < 0 ? M.trs(bones[i].t, bones[i].q, bones[i].s) : M.mul(f(bones[i].parent), M.trs(bones[i].t, bones[i].q, bones[i].s))); bones.forEach((_, i) => f(i)); return o; }
 // How strongly NU_reflectionParams.x adds the cube map, measured from game screenshots: 0.4 on the Shine Sprite and bells (A6081005), 0.1 on the white parts of the moving platforms (A6091005), 0.85 on the roofs and stones of Castle Siege (A6111045, A6111005)
@@ -472,6 +483,6 @@ function detect(name, u8) {
 }
 // How far the normal map moves the diffuse texture. Shader E2 with plain transparency (dst 1) is a pane of glass: the game shows its texture undistorted there. On water (dst 2) it ripples.
 const bendOf = m => { const n = (m.params || {}).NU_normalParams; return !n || m.flags >>> 24 === 0xE2 && m.dst === 1 ? 0 : n[0] * n[2] || 0; };
-const API = { hear: (h, n) => heard.set(h >>> 0, n), paramRows, paramBase, renderParam, storedT, storedPose, R, bendOf, parseNUD, parseNUT, writeNUT, texCopy, makeMat, untile, surface, decodeTex, parseVBN, parseOMO, poseAt, parseLIGH, parseLIGH2, fixedLights, bestMatch, parseMTA, mtaProp, mtaPat, textureNames, matHash, matName, matShort, texKey, mtaVis, mtaFor, mtaMat, mtaHidden, mtaMeshes, matUV, matGain, layerUV, opaque, settle, diffuseColor, reflStrength, assignRoles, patchUV, writeNUD, parseParam, lightSet, lightDirFromEuler, parseXMB, parseLVD, detect, M, qmul, eulerQ, quatE, worldMats, hsv, hex, LIGHT_SETS, COLL_MAT, DUMMY, half };
+const API = { hear: (h, n) => heard.set(h >>> 0, n), paramRows, paramBase, renderParam, storedT, storedPose, R, bendOf, parseNUD, parseNUT, writeNUT, texCopy, makeMat, untile, surface, decodeTex, parseVBN, parseOMO, poseAt, onPath, ownSizes, totalSizes, ownOmo, parseLIGH, parseLIGH2, fixedLights, bestMatch, parseMTA, mtaProp, mtaPat, textureNames, matHash, matName, matShort, texKey, mtaVis, mtaFor, mtaMat, mtaHidden, mtaMeshes, matUV, matGain, layerUV, opaque, settle, diffuseColor, reflStrength, assignRoles, patchUV, writeNUD, parseParam, lightSet, lightDirFromEuler, parseXMB, parseLVD, detect, M, qmul, eulerQ, quatE, worldMats, hsv, hex, LIGHT_SETS, COLL_MAT, DUMMY, half };
 if (typeof module !== 'undefined') module.exports = API; G.S4 = API;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

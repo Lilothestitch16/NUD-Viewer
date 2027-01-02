@@ -41,7 +41,7 @@ function hang(p, b) { p.bi = new Uint16Array(p.nv * 4); p.bw = new Float32Array(
 function list(md) { const l = md.vbn ? md.vbn.bones.map((b, i) => ({ ...b, was: i })) : []; if (md.vbn) md.vbn.bones.forEach((b, i) => { l[i].up = b.parent >= 0 ? l[b.parent] : null; }); return l; }
 const blank = (l, name, up) => { const n = freeName(l, name); return { name: n, type: 0, hash: freeHash(l, n), t: [0, 0, 0], r: [0, 0, 0], q: [0, 0, 0, 1], s: [1, 1, 1], up, was: -1 }; };
 function free(md, frame, b) { // from now on this bone keeps its own numbers instead of the animation's
-  if (!driven(md, b)) return; const p = locals(md, frame)[b.was]; b.t = p.t.slice(); delete b.t0; b.s = p.s.slice(); setQ(b, p.q.slice()); b.hash0 = b.hash; b.hash = freeHash(list(md), b.name + '*'); }
+  if (!driven(md, b)) return; const all = locals(md, frame), p = all[b.was]; b.t = p.t.slice(); delete b.t0; b.s = md.vbn.sum && all.some(x => x.s.some(v => Math.abs(v - 1) > 1e-6)) ? S.totalSizes(all)[b.was] : p.s.slice(); setQ(b, p.q.slice()); b.hash0 = b.hash; b.hash = freeHash(list(md), b.name + '*'); }
 
 function add(md, frame, parent, name) { const l = list(md), b = blank(l, name || 'NewBone', parent >= 0 ? l[parent] : null); l.push(b); const r = apply(md, frame, l); return r.at(b); }
 function remove(md, frame, i) { const l = list(md), b = l[i], kids = l.filter(x => x.up === b); if (l.length < 2) throw Error('This is the only bone. A skeleton needs at least one.'); kids.forEach(k => { k.up = b.up; }); const rest = l.filter(x => x !== b), h = b.up || kids[0] || rest[0]; const r = apply(md, frame, rest, { heir: () => h }); return { i: r.at(h), along: r.along }; }
