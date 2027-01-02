@@ -170,8 +170,19 @@ Under **Edit mesh > Vertex colour**, for the selected objects, faces or points.
 - Alpha only shows on a material that blends. **Turn on transparency** sets the material of the selected objects to alpha blending (source 1, destination 1).
 - **See colours** and **See alpha** show them alone. Undo works, and the colours go into Save .nud and the exports.
 
+## Brawl modules (.rel)
+
+**Open files** (or **Extras > Open a module…**) opens the code of stages, fighters and menus. The editor shows functions, data, texts, numbers, what the module takes from outside, and the module itself (number, sections). Names come from the [hbrawl](https://github.com/humboldt123/brawl) decompilation project (public domain): all 126 modules and the main program of the NTSC-U 1.02 game.
+
+- Click a line to see who uses it and to change it: an instruction in PowerPC or hex, a float, a whole number, a text that fits in its place, or where a call or an address goes. Click a blue name twice to go there. **nop** makes the game do nothing at that line.
+- Changes keep the size and the layout of the file. New functions, longer texts and new links to outside functions cannot be added.
+- **Module number**: a copy of a stage needs one of its own. The links inside the module are changed with it.
+- A module that someone changed, or a copy under another number, still gets its names where the layout fits.
+- **Export as text** writes the whole module as readable code and data.
+
 ## Merge, rename and duplicate objects
 
+- **Merge by material and bone** (Meshes tab, **Merge objects...**): everything with the same material on the same single-bind bone becomes one object, in one click. The checkbox of the same name in the Export tab does it only in the `.brres` file and leaves the open model alone. It is off by default. Hidden objects, and objects that an `.mta` shows and hides, stay on their own. See-through objects can end up in a different drawing order; the program says how many.
 - **Merge objects...** (Meshes tab): tick the objects, then press Merge. **Main object** gives the bone, the settings and the place in the drawing order. **Polygons** chooses whether they all stay as they are (each keeps its material), are joined where the material is the same, or become one with the first material. Nothing moves in the frame that is shown.
 - **Rename**: open an object in the list and press Rename, or use Name under Edit mesh. Names are plain letters, digits and signs; spaces become `_`. Polygons have no names of their own in a `.nud`: they use the object's name with a number in the exports.
 - A `.mta` can show and hide an object by name. After renaming one of those, exports from here still have the animation, but the game looks for the old name.
@@ -205,6 +216,8 @@ Click an object, open the Material tab and press **Replace material...**. Pick o
 **Open files**, dropping files on the window and **Open folder** also take Brawl's `.mdl0`, `.brres` and `.pac` (versions 8 to 11 of MDL0; LZ77-compressed parts are unpacked). Every model in them becomes a model of its own, with bones, names and textures, and works with all tools here.
 
 - **Look:** each polygon is drawn with the TEV shader, blending, alpha test, depth settings, texture filters and drawing order its file has (`src/wii.js` turns the TEV stages, indirect textures included, into GLSL). When a material, its vertex colours or a turned UV set is edited, that polygon is drawn with the converted material instead, the one the exports write. **Material** shows both, and **Show Wii TEV shader** the real one.
+- **Reflections and highlights** (since 1.64.0): the light channel for highlights, and the EnvCamera, EnvLight, EnvSpec and Projection maps, work as in the game's library, with the lights of the open SCN0. The four kinds of curved fog do too. A model opened without an SCN0 gets the lights Brawl's Delfino Plaza starts with, because Brawl's shaders are made for lights that dim.
+- **Draw priority** (Material tab): 0 to 255, higher is drawn later, as in BrawlBox. The 3D view follows it, the mesh list shows it, and `.brres` exports keep it. Smash 4 models can have one too; left empty, the program picks it. In Edit mesh it goes to all selected objects.
 - **Motion:** CHR0 (bones) and SRT0 (moving textures) play. PAT0, CLR0, VIS0 and SHP0 are not played.
 - **Light:** the light sets of an SCN0 are used, for each material its LightSetIndex and FogIndex. Without an SCN0 it is the neutral headlight.
 - **Missing textures** are a grey checker. A `.brres`, `.pac` or `.tex0` with the textures that is opened next fills them in. Its own models are not opened then.
